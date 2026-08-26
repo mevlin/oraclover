@@ -20,7 +20,10 @@ namespace Oraclover
             Version? appVersion = Assembly.GetExecutingAssembly().GetName().Version;
 
             string versionText = appVersion != null ? $"{appVersion.Major}.{appVersion.Minor}.{appVersion.Build}" : "";
-            this.Text = $"Oraclover v{versionText}";
+            this.Text = $"Oraclover {versionText}";
+
+            string iconPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "icon.ico");
+            if (File.Exists(iconPath)) this.Icon = new Icon(iconPath);
 
             this.BackColor = TestConnection() ? Color.LightGreen : Color.LightCoral;
         }
