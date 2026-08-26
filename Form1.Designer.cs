@@ -19,6 +19,18 @@
 
         private void InitializeComponent()
         {
+            SuspendLayout();
+
+            AutoScaleDimensions = new System.Drawing.SizeF(7F, 15F);
+            AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
+            ClientSize = new System.Drawing.Size(600, 400);
+            StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
+
+            ResumeLayout(false);
+        }
+
+        /*private void InitializeComponent()
+        {
             this.btnConnect = new System.Windows.Forms.Button();
             this.lstTables = new System.Windows.Forms.ListBox();
             this.dataGridView1 = new System.Windows.Forms.DataGridView();
@@ -61,6 +73,6 @@
             this.splitContainer1.ResumeLayout(false);
             ((System.ComponentModel.ISupportInitialize)(this.dataGridView1)).EndInit();
             this.ResumeLayout(false);
-        }
+        }*/
     }
 }

@@ -10,7 +10,7 @@
     <AssemblyName>Oraclover</AssemblyName>
     <RootNamespace>Oraclover</RootNamespace>
 
-    <Version>26.8.0.1</Version>
+    <Version>26.8.0.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

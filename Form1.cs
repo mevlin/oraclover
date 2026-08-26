@@ -21,9 +21,27 @@ namespace Oraclover
 
             string versionText = appVersion != null ? $"{appVersion.Major}.{appVersion.Minor}.{appVersion.Build}" : "";
             this.Text = $"Oraclover v{versionText}";
+
+            this.BackColor = TestConnection() ? Color.LightGreen : Color.LightCoral;
         }
 
-        private void btnConnect_Click(object sender, EventArgs e)
+        private bool TestConnection()
+        {
+            try
+            {
+                using OracleConnection connection =
+                    new OracleConnection(connectionString);
+
+                connection.Open();
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /*private void btnConnect_Click(object sender, EventArgs e)
         {
             try
             {
@@ -47,9 +65,9 @@ namespace Oraclover
             {
                 MessageBox.Show("Connection Error: " + ex.Message);
             }
-        }
+        }*/
 
-        private void lstTables_SelectedIndexChanged(object sender, EventArgs e)
+        /*private void lstTables_SelectedIndexChanged(object sender, EventArgs e)
         {
             if (lstTables.SelectedItem is not string selectedTable) return;
 
@@ -72,6 +90,6 @@ namespace Oraclover
             {
                 MessageBox.Show("Data Error: " + ex.Message);
             }
-        }
+        }*/
     }
 }
