@@ -1,0 +1,15 @@
+# Build outputs
+bin/
+obj/
+
+# Local releases folder (optional: uncomment if you don't want binaries in git)
+releases/
+
+# User-specific settings & IDE files
+.vscode/
+*.csproj.user
+*.user
+.DS_Store
+
+# Crash dumps / logs
+*.log

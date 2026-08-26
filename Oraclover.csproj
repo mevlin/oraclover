@@ -1,0 +1,25 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <AssemblyName>Oraclover</AssemblyName>
+    <RootNamespace>Oraclover</RootNamespace>
+
+    <Version>26.8.0.1</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Oracle.ManagedDataAccess.Core" Version="19.25.0" />
+  </ItemGroup>
+
+  <Target Name="CopyVersionedExe" AfterTargets="Publish">
+    <MakeDir Directories="$(MSBuildProjectDirectory)\releases" />
+    <Copy SourceFiles="$(PublishDir)Oraclover.exe" DestinationFiles="$(MSBuildProjectDirectory)\releases\Oraclover_v$(Version).exe" />
+  </Target>
+
+</Project>
