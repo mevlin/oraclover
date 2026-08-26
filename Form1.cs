@@ -9,7 +9,7 @@ namespace Oraclover
     public partial class Form1 : Form
     {
         // Adjust to your host, port, service name, and user
-        private string connectionString = "User Id=MY_USER;Password=MY_PASSWORD;Data Source=192.168.1.100:1521/ORCL;";
+        private readonly string connectionString;
 
         public Form1(string connectionString)
         {
@@ -51,8 +51,7 @@ namespace Oraclover
 
         private void lstTables_SelectedIndexChanged(object sender, EventArgs e)
         {
-            if (lstTables.SelectedItem == null) return;
-            string selectedTable = lstTables.SelectedItem.ToString();
+            if (lstTables.SelectedItem is not string selectedTable) return;
 
             try
             {
