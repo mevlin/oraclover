@@ -11,10 +11,11 @@ namespace Oraclover
         // Adjust to your host, port, service name, and user
         private string connectionString = "User Id=MY_USER;Password=MY_PASSWORD;Data Source=192.168.1.100:1521/ORCL;";
 
-        public Form1()
+        public Form1(string connectionString)
         {
             InitializeComponent();
             this.Text = "Oraclover";
+            this.connectionString = connectionString;
 
             Version? appVersion = Assembly.GetExecutingAssembly().GetName().Version;
 
