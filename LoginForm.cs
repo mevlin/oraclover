@@ -21,7 +21,10 @@ namespace Oraclover
         {
             if (string.IsNullOrWhiteSpace(txtUsername.Text) ||
                 string.IsNullOrWhiteSpace(txtPassword.Text) ||
-                string.IsNullOrWhiteSpace(txtTns.Text))
+                string.IsNullOrWhiteSpace(txtAddress.Text) ||
+                string.IsNullOrWhiteSpace(txtPort.Text) ||
+                string.IsNullOrWhiteSpace(txtService.Text)
+                )
             {
                 MessageBox.Show(
                     "Enter username, password, and TNS.",
@@ -32,11 +35,15 @@ namespace Oraclover
                 return;
             }
 
+            string address = txtAddress.Text.Trim();
+            string port = txtPort.Text.Trim();
+            string service = txtService.Text.Trim();
+
             ConnectionString = new OracleConnectionStringBuilder
             {
                 UserID = txtUsername.Text.Trim(),
                 Password = txtPassword.Text,
-                DataSource = txtTns.Text.Trim()
+                DataSource = $"{address}:{port}/{service}"
             }.ConnectionString;
 
             DialogResult = DialogResult.OK;

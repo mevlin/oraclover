@@ -8,7 +8,9 @@ namespace Oraclover
         private System.Windows.Forms.Label lblTns;
         private System.Windows.Forms.TextBox txtUsername;
         private System.Windows.Forms.TextBox txtPassword;
-        private System.Windows.Forms.TextBox txtTns;
+        private System.Windows.Forms.TextBox txtAddress;
+        private System.Windows.Forms.TextBox txtPort;
+        private System.Windows.Forms.TextBox txtService;
         private System.Windows.Forms.Button btnLogin;
         private System.Windows.Forms.Button btnCancel;
 
@@ -29,7 +31,9 @@ namespace Oraclover
             lblTns = new System.Windows.Forms.Label();
             txtUsername = new System.Windows.Forms.TextBox();
             txtPassword = new System.Windows.Forms.TextBox();
-            txtTns = new System.Windows.Forms.TextBox();
+            txtAddress = new System.Windows.Forms.TextBox();
+            txtPort = new System.Windows.Forms.TextBox();
+            txtService = new System.Windows.Forms.TextBox();
             btnLogin = new System.Windows.Forms.Button();
             btnCancel = new System.Windows.Forms.Button();
             SuspendLayout();
@@ -63,16 +67,28 @@ namespace Oraclover
             lblTns.Location = new System.Drawing.Point(35, 120);
             lblTns.Name = "lblTns";
             lblTns.Size = new System.Drawing.Size(31, 15);
-            lblTns.Text = "TNS:";
+            lblTns.Text = "Connection:";
 
-            // txtTns
-            txtTns.Location = new System.Drawing.Point(125, 117);
-            txtTns.Name = "txtTns";
-            txtTns.Size = new System.Drawing.Size(220, 23);
-            txtTns.Text = "192.168.1.100:1521/ORCL";
+            // txtAddress
+            txtAddress.Location = new System.Drawing.Point(125, 117);
+            txtAddress.Name = "txtAddress";
+            txtAddress.Size = new System.Drawing.Size(220, 23);
+            txtAddress.Text = "localhost";
+
+            // txtPort
+            txtPort.Location = new System.Drawing.Point(125, 142);
+            txtPort.Name = "txtPort";
+            txtPort.Size = new System.Drawing.Size(220, 23);
+            txtPort.Text = "1521";
+
+            // txtService
+            txtService.Location = new System.Drawing.Point(125, 167);
+            txtService.Name = "txtService";
+            txtService.Size = new System.Drawing.Size(220, 23);
+            txtService.Text = "ORCL";
 
             // btnLogin
-            btnLogin.Location = new System.Drawing.Point(125, 165);
+            btnLogin.Location = new System.Drawing.Point(125, 205);
             btnLogin.Name = "btnLogin";
             btnLogin.Size = new System.Drawing.Size(100, 30);
             btnLogin.Text = "Login";
@@ -81,7 +97,7 @@ namespace Oraclover
 
             // btnCancel
             btnCancel.DialogResult = System.Windows.Forms.DialogResult.Cancel;
-            btnCancel.Location = new System.Drawing.Point(245, 165);
+            btnCancel.Location = new System.Drawing.Point(245, 205);
             btnCancel.Name = "btnCancel";
             btnCancel.Size = new System.Drawing.Size(100, 30);
             btnCancel.Text = "Cancel";
@@ -93,7 +109,7 @@ namespace Oraclover
             CancelButton = btnCancel;
             AutoScaleDimensions = new System.Drawing.SizeF(7F, 15F);
             AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            ClientSize = new System.Drawing.Size(390, 230);
+            ClientSize = new System.Drawing.Size(390, 270);
             FormBorderStyle = System.Windows.Forms.FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -105,7 +121,9 @@ namespace Oraclover
             Controls.Add(lblPassword);
             Controls.Add(txtPassword);
             Controls.Add(lblTns);
-            Controls.Add(txtTns);
+            Controls.Add(txtAddress);
+            Controls.Add(txtPort);
+            Controls.Add(txtService);
             Controls.Add(btnLogin);
             Controls.Add(btnCancel);
 
