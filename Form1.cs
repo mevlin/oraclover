@@ -28,10 +28,7 @@ namespace Oraclover
 
             UpdateConnectionStatus(TestConnection());
 
-            if (TestConnection())
-            {
-                LoadTables();
-            }
+            if (TestConnection()){ LoadTables(); }
         }
 
         private bool TestConnection()
