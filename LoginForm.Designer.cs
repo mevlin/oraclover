@@ -40,66 +40,66 @@ namespace Oraclover
 
             // lblUsername
             lblUsername.AutoSize = true;
-            lblUsername.Location = new System.Drawing.Point(35,  30);
+            lblUsername.Location = new System.Drawing.Point(25,  30);
             lblUsername.Name = "lblUsername";
-            lblUsername.Size = new System.Drawing.Size(70, 15);
+            lblUsername.Size = new System.Drawing.Size(90, 25);
             lblUsername.Text = "Username:";
 
             // txtUsername
-            txtUsername.Location = new System.Drawing.Point(125, 27);
+            txtUsername.Location = new System.Drawing.Point(125, 25);
             txtUsername.Name = "txtUsername";
-            txtUsername.Size = new System.Drawing.Size(220, 23);
+            txtUsername.Size = new System.Drawing.Size(120, 25);
 
             // lblPassword
             lblPassword.AutoSize = true;
-            lblPassword.Location = new System.Drawing.Point(35, 75);
+            lblPassword.Location = new System.Drawing.Point(25, 60);
             lblPassword.Name = "lblPassword";
-            lblPassword.Size = new System.Drawing.Size(63, 15);
+            lblPassword.Size = new System.Drawing.Size(90, 25);
             lblPassword.Text = "Password:";
 
             // txtPassword
-            txtPassword.Location = new System.Drawing.Point(125, 72);
+            txtPassword.Location = new System.Drawing.Point(125, 55);
             txtPassword.Name = "txtPassword";
-            txtPassword.Size = new System.Drawing.Size(220, 23);
+            txtPassword.Size = new System.Drawing.Size(120, 25);
 
             // lblTns
             lblTns.AutoSize = true;
-            lblTns.Location = new System.Drawing.Point(35, 120);
+            lblTns.Location = new System.Drawing.Point(25, 90);
             lblTns.Name = "lblTns";
-            lblTns.Size = new System.Drawing.Size(31, 15);
+            lblTns.Size = new System.Drawing.Size(90, 25);
             lblTns.Text = "Connection:";
 
             // txtAddress
-            txtAddress.Location = new System.Drawing.Point(125, 117);
+            txtAddress.Location = new System.Drawing.Point(125, 85);
             txtAddress.Name = "txtAddress";
-            txtAddress.Size = new System.Drawing.Size(220, 23);
+            txtAddress.Size = new System.Drawing.Size(120, 25);
             txtAddress.Text = "localhost";
 
             // txtPort
-            txtPort.Location = new System.Drawing.Point(125, 142);
+            txtPort.Location = new System.Drawing.Point(125, 115);
             txtPort.Name = "txtPort";
-            txtPort.Size = new System.Drawing.Size(220, 23);
+            txtPort.Size = new System.Drawing.Size(120, 25);
             txtPort.Text = "1521";
 
             // txtService
-            txtService.Location = new System.Drawing.Point(125, 167);
+            txtService.Location = new System.Drawing.Point(125, 145);
             txtService.Name = "txtService";
-            txtService.Size = new System.Drawing.Size(220, 23);
+            txtService.Size = new System.Drawing.Size(120, 25);
             txtService.Text = "ORCL";
 
             // btnLogin
-            btnLogin.Location = new System.Drawing.Point(125, 205);
+            btnLogin.Location = new System.Drawing.Point(125, 175);
             btnLogin.Name = "btnLogin";
-            btnLogin.Size = new System.Drawing.Size(100, 30);
+            btnLogin.Size = new System.Drawing.Size(120, 25);
             btnLogin.Text = "Login";
             btnLogin.UseVisualStyleBackColor = true;
             btnLogin.Click += new System.EventHandler(btnLogin_Click);
 
             // btnCancel
             btnCancel.DialogResult = System.Windows.Forms.DialogResult.Cancel;
-            btnCancel.Location = new System.Drawing.Point(245, 205);
+            btnCancel.Location = new System.Drawing.Point(125, 205);
             btnCancel.Name = "btnCancel";
-            btnCancel.Size = new System.Drawing.Size(100, 30);
+            btnCancel.Size = new System.Drawing.Size(120, 25);
             btnCancel.Text = "Cancel";
             btnCancel.UseVisualStyleBackColor = true;
             btnCancel.Click += new System.EventHandler(btnCancel_Click);
@@ -109,7 +109,7 @@ namespace Oraclover
             CancelButton = btnCancel;
             AutoScaleDimensions = new System.Drawing.SizeF(7F, 15F);
             AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            ClientSize = new System.Drawing.Size(390, 270);
+            ClientSize = new System.Drawing.Size(270, 270);
             FormBorderStyle = System.Windows.Forms.FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;

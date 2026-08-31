@@ -10,6 +10,7 @@ namespace Oraclover
     {
         // Adjust to your host, port, service name, and user
         private readonly string connectionString;
+        private List<string> allTables = new List<string>();
 
         public Form1(string connectionString)
         {
@@ -25,7 +26,12 @@ namespace Oraclover
             string iconPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "icon.ico");
             if (File.Exists(iconPath)) this.Icon = new Icon(iconPath);
 
-            this.BackColor = TestConnection() ? Color.LightGreen : Color.LightCoral;
+            UpdateConnectionStatus(TestConnection());
+
+            if (TestConnection())
+            {
+                LoadTables();
+            }
         }
 
         private bool TestConnection()
@@ -44,54 +50,70 @@ namespace Oraclover
             }
         }
 
-        /*private void btnConnect_Click(object sender, EventArgs e)
+        private void UpdateConnectionStatus(bool isConnected)
+        {
+            lblStatus.BackColor = isConnected ? Color.Green : Color.Red;
+            lblStatus.ForeColor = Color.Black;
+            lblStatus.Text = isConnected ? "Connected" : "Disconnected";
+        }
+
+        private void LoadTables()
         {
             try
             {
-                using (OracleConnection conn = new OracleConnection(connectionString))
+                allTables.Clear();
+                lstTables.Items.Clear();
+                
+                using (OracleConnection connection = new OracleConnection(connectionString))
                 {
-                    conn.Open();
-                    string query = "SELECT table_name FROM user_tables ORDER BY table_name";
-
-                    using (OracleCommand cmd = new OracleCommand(query, conn))
-                    using (OracleDataReader reader = cmd.ExecuteReader())
+                    connection.Open();
+                    
+                    using (OracleCommand command = new OracleCommand(
+                        "SELECT TABLE_NAME FROM USER_TABLES ORDER BY TABLE_NAME", connection))
                     {
-                        lstTables.Items.Clear();
-                        while (reader.Read())
+                        using (OracleDataReader reader = command.ExecuteReader())
                         {
-                            lstTables.Items.Add(reader.GetString(0));
+                            while (reader.Read())
+                            {   
+                                allTables.Add(reader["TABLE_NAME"].ToString());
+                                lstTables.Items.Add(reader["TABLE_NAME"].ToString());
+                            }
                         }
                     }
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Connection Error: " + ex.Message);
+                MessageBox.Show($"Error loading tables: {ex.Message}", "Error");
             }
-        }*/
+        }
 
-        /*private void lstTables_SelectedIndexChanged(object sender, EventArgs e)
+        /*private void LoadTables()
         {
-            if (lstTables.SelectedItem is not string selectedTable) return;
-
             try
             {
-                using (OracleConnection conn = new OracleConnection(connectionString))
+                lstTables.Items.Clear();
+                
+                using (OracleConnection connection = new OracleConnection(connectionString))
                 {
-                    conn.Open();
-                    string query = $"SELECT * FROM \"{selectedTable}\" WHERE ROWNUM <= 200";
-
-                    using (OracleDataAdapter adapter = new OracleDataAdapter(query, conn))
+                    connection.Open();
+                    
+                    using (OracleCommand command = new OracleCommand(
+                        "SELECT TABLE_NAME FROM USER_TABLES ORDER BY TABLE_NAME", connection))
                     {
-                        DataTable dt = new DataTable();
-                        adapter.Fill(dt);
-                        dataGridView1.DataSource = dt;
+                        using (OracleDataReader reader = command.ExecuteReader())
+                        {
+                            while (reader.Read())
+                            {
+                                lstTables.Items.Add(reader["TABLE_NAME"].ToString());
+                            }
+                        }
                     }
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Data Error: " + ex.Message);
+                MessageBox.Show($"Error loading tables: {ex.Message}", "Error");
             }
         }*/
     }
