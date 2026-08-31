@@ -28,7 +28,7 @@ namespace Oraclover
 
             UpdateConnectionStatus(TestConnection());
 
-            if (TestConnection()){ LoadTables(); }
+            if (TestConnection()) LoadTables();
         }
 
         private bool TestConnection()
@@ -41,10 +41,7 @@ namespace Oraclover
                 connection.Open();
                 return true;
             }
-            catch
-            {
-                return false;
-            }
+            catch { return false; }
         }
 
         private void UpdateConnectionStatus(bool isConnected)
@@ -79,10 +76,7 @@ namespace Oraclover
                     }
                 }
             }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Error loading tables: {ex.Message}", "Error");
-            }
+            catch (Exception ex) { MessageBox.Show($"Error loading tables: {ex.Message}", "Error"); }
         }
     }
 }

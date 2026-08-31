@@ -26,7 +26,6 @@
             ClientSize = new System.Drawing.Size(800, 600);
             StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
 
-
             // Connection status
             lblStatus = new System.Windows.Forms.Label();
 
@@ -39,7 +38,6 @@
 
             this.Controls.Add(lblStatus);
 
-
             // Tables list
             lstTables = new System.Windows.Forms.ListBox();
             
@@ -51,7 +49,6 @@
             
             this.Controls.Add(lstTables);
 
-            
             // Search bar
             System.Windows.Forms.TextBox txtSearch = new System.Windows.Forms.TextBox();
             
@@ -73,13 +70,7 @@
             
             lstTables.Items.Clear();
             
-            foreach (string table in allTables)
-            {
-                if (table.Contains(searchText))
-                {
-                    lstTables.Items.Add(table);
-                }
-            }
+            foreach (string table in allTables) { if (table.Contains(searchText)) lstTables.Items.Add(table); }
         }
     }
 }
