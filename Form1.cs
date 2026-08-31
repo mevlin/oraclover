@@ -87,34 +87,5 @@ namespace Oraclover
                 MessageBox.Show($"Error loading tables: {ex.Message}", "Error");
             }
         }
-
-        /*private void LoadTables()
-        {
-            try
-            {
-                lstTables.Items.Clear();
-                
-                using (OracleConnection connection = new OracleConnection(connectionString))
-                {
-                    connection.Open();
-                    
-                    using (OracleCommand command = new OracleCommand(
-                        "SELECT TABLE_NAME FROM USER_TABLES ORDER BY TABLE_NAME", connection))
-                    {
-                        using (OracleDataReader reader = command.ExecuteReader())
-                        {
-                            while (reader.Read())
-                            {
-                                lstTables.Items.Add(reader["TABLE_NAME"].ToString());
-                            }
-                        }
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Error loading tables: {ex.Message}", "Error");
-            }
-        }*/
     }
 }
