@@ -4,9 +4,6 @@
     {
         private System.ComponentModel.IContainer components = null;
         private System.Windows.Forms.ListBox lstTables;
-        private System.Windows.Forms.DataGridView dataGridView1;
-        private System.Windows.Forms.Button btnConnect;
-        private System.Windows.Forms.SplitContainer splitContainer1;
         private System.Windows.Forms.Label lblStatus;
         protected override void Dispose(bool disposing)
         {
