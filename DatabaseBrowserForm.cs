@@ -29,11 +29,13 @@ namespace Oraclover
         private bool isDarkMode;
         private bool isConnected;
 
-        public DatabaseBrowserForm(string connectionString)
+        public DatabaseBrowserForm(string connectionString, bool startInDarkMode = false)
         {
             InitializeComponent();
             this.connectionString = connectionString;
             InitializeDiagnosticsMenu();
+            tableToolbar.SizeChanged += (_, _) => LayoutTableToolbar();
+            LayoutTableToolbar();
             ShowIcon = true;
             splitBrowser.Panel2.Resize += (_, _) => UpdateTabHeaderFill();
             tabTableView.SizeChanged += (_, _) => UpdateTabHeaderFill();
@@ -71,6 +73,22 @@ namespace Oraclover
             tabTableView.DrawItem += TabTableView_DrawItem;
             FormClosing += DatabaseBrowserForm_FormClosing;
             UpdateTabHeaderFill();
+            if (startInDarkMode) SetDarkMode(true);
+        }
+
+        private void LayoutTableToolbar()
+        {
+            int fixedWidth =
+                tableToolbar.Padding.Horizontal +
+                txtRowFilter.Margin.Horizontal +
+                lblWhere.Margin.Horizontal + lblWhere.Width +
+                txtWhereFilter.Margin.Horizontal +
+                btnApplyWhere.Margin.Horizontal + btnApplyWhere.Width +
+                btnRefreshTable.Margin.Horizontal + btnRefreshTable.Width +
+                btnExportCsv.Margin.Horizontal + btnExportCsv.Width;
+            int inputWidth = Math.Max(160, tableToolbar.ClientSize.Width - fixedWidth);
+            txtRowFilter.Width = Math.Max(65, (int)(inputWidth * 0.38));
+            txtWhereFilter.Width = Math.Max(95, inputWidth - txtRowFilter.Width);
         }
 
         private void InitializeDiagnosticsMenu()
@@ -81,6 +99,9 @@ namespace Oraclover
             ToolStripMenuItem invalidObjectsItem = new ToolStripMenuItem("Invalid Objects");
             ToolStripMenuItem databaseLocksItem = new ToolStripMenuItem("Blocking Sessions");
             ToolStripMenuItem sessionsItem = new ToolStripMenuItem("Current User Sessions");
+            ToolStripMenuItem windowMenu = new ToolStripMenuItem("Window");
+            ToolStripMenuItem newBrowserWindowItem =
+                new ToolStripMenuItem("New Browser Window");
             ToolStripButton themeButton = new ToolStripButton("Dark mode")
             {
                 Alignment = ToolStripItemAlignment.Right,
@@ -100,6 +121,12 @@ namespace Oraclover
                 worksheet.Show(this);
             };
             themeButton.Click += (_, _) => SetDarkMode(themeButton.Checked);
+            newBrowserWindowItem.Click += (_, _) =>
+            {
+                DatabaseBrowserForm window =
+                    new DatabaseBrowserForm(connectionString, isDarkMode);
+                window.Show(this);
+            };
             invalidObjectsItem.Click += (_, _) => ShowDiagnostic(
                 "Invalid Objects",
                 "SELECT o.OBJECT_NAME, o.OBJECT_TYPE, o.STATUS, " +
@@ -131,6 +158,8 @@ namespace Oraclover
             diagnosticsMenu.DropDownItems.Add(invalidObjectsItem);
             diagnosticsMenu.DropDownItems.Add(databaseLocksItem);
             diagnosticsMenu.DropDownItems.Add(sessionsItem);
+            windowMenu.DropDownItems.Add(newBrowserWindowItem);
+            menuStrip.Items.Add(windowMenu);
             menuStrip.Items.Add(diagnosticsMenu);
             menuStrip.Items.Add(themeButton);
             menuStrip.Dock = DockStyle.Top;
@@ -210,6 +239,7 @@ namespace Oraclover
             isDarkMode = enabled;
             if (themeToggleButton != null)
             {
+                themeToggleButton.Checked = enabled;
                 themeToggleButton.Text = enabled ? "Light mode" : "Dark mode";
             }
 
@@ -916,7 +946,28 @@ namespace Oraclover
             string text = value == null || value == DBNull.Value
                 ? ""
                 : Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
+
+            if (StartsWithSpreadsheetFormula(text))
+            {
+                text = "'" + text;
+            }
+
             return $"\"{text.Replace("\"", "\"\"")}\"";
+        }
+
+        private static bool StartsWithSpreadsheetFormula(string value)
+        {
+            foreach (char character in value)
+            {
+                if (char.IsWhiteSpace(character) || char.IsControl(character))
+                {
+                    continue;
+                }
+
+                return character is '=' or '+' or '-' or '@';
+            }
+
+            return false;
         }
 
         private void BtnEnableEditing_Click(object? sender, EventArgs e)

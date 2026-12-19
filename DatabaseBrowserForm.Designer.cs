@@ -127,14 +127,13 @@ namespace Oraclover
                 | System.Windows.Forms.AnchorStyles.Bottom
                 | System.Windows.Forms.AnchorStyles.Left
                 | System.Windows.Forms.AnchorStyles.Right;
-            splitBrowser.Location = new System.Drawing.Point(10, 96);
+            splitBrowser.Location = new System.Drawing.Point(10, 100);
             splitBrowser.Name = "splitBrowser";
             splitBrowser.Panel1.Controls.Add(lstTables);
             splitBrowser.Panel1MinSize = 160;
             splitBrowser.Panel2.Controls.Add(tabTableView);
-            splitBrowser.Panel2.Controls.Add(tableToolbar);
             splitBrowser.Panel2.Controls.Add(tabHeaderFill);
-            splitBrowser.Size = new System.Drawing.Size(1160, 646);
+            splitBrowser.Size = new System.Drawing.Size(1160, 642);
             splitBrowser.SplitterDistance = 250;
             splitBrowser.TabIndex = 2;
 
@@ -150,11 +149,15 @@ namespace Oraclover
             tableToolbar.Controls.Add(btnApplyWhere);
             tableToolbar.Controls.Add(btnRefreshTable);
             tableToolbar.Controls.Add(btnExportCsv);
-            tableToolbar.Dock = System.Windows.Forms.DockStyle.Top;
+            tableToolbar.Dock = System.Windows.Forms.DockStyle.None;
             tableToolbar.FlowDirection = System.Windows.Forms.FlowDirection.LeftToRight;
+            tableToolbar.Anchor = System.Windows.Forms.AnchorStyles.Top
+                | System.Windows.Forms.AnchorStyles.Left
+                | System.Windows.Forms.AnchorStyles.Right;
+            tableToolbar.Location = new System.Drawing.Point(270, 60);
             tableToolbar.Name = "tableToolbar";
             tableToolbar.Padding = new System.Windows.Forms.Padding(4);
-            tableToolbar.Size = new System.Drawing.Size(906, 38);
+            tableToolbar.Size = new System.Drawing.Size(900, 36);
             tableToolbar.TabIndex = 0;
             tableToolbar.WrapContents = false;
 
@@ -330,6 +333,7 @@ namespace Oraclover
             AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             ClientSize = new System.Drawing.Size(1180, 776);
             Controls.Add(splitBrowser);
+            Controls.Add(tableToolbar);
             Controls.Add(txtSearch);
             Controls.Add(lblTableSummary);
             Controls.Add(lblStatus);
