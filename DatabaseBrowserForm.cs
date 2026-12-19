@@ -6,6 +6,7 @@ using System.IO;
 using System.Globalization;
 using System.Reflection;
 using System.Text;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Oracle.ManagedDataAccess.Client;
 
@@ -13,6 +14,7 @@ namespace Oraclover
 {
     public partial class DatabaseBrowserForm : Form
     {
+        private const int OracleFetchSizeBytes = 1024 * 1024;
         private readonly string connectionString;
         private readonly List<string> allTables = new List<string>();
         private readonly List<SqlWorksheetForm> openWorksheets = new List<SqlWorksheetForm>();
@@ -20,6 +22,7 @@ namespace Oraclover
         private DataTable? currentTable;
         private string? currentTableName;
         private List<string> currentPrimaryKeyColumns = new List<string>();
+        private List<string> currentForeignKeyColumns = new List<string>();
         private string? currentRowIdColumnName;
         private string appliedWhereFilter = "";
         private bool editingWithoutPrimaryKey;
@@ -306,7 +309,7 @@ namespace Oraclover
             }
         }
 
-        private void LstTables_SelectedIndexChanged(object? sender, EventArgs e)
+        private async void LstTables_SelectedIndexChanged(object? sender, EventArgs e)
         {
             if (lstTables.SelectedItem is not string selectedTable ||
                 selectedTable == currentTableName)
@@ -329,122 +332,178 @@ namespace Oraclover
                 }
             }
 
-            LoadTable(selectedTable);
+            await LoadTableAsync(selectedTable);
         }
 
-        private void LoadTable(string tableName, bool preserveFilters = false)
+        private async Task LoadTableAsync(string tableName, bool preserveFilters = false)
         {
             string previousTextFilter = preserveFilters ? txtRowFilter.Text : "";
             string previousWhereText = preserveFilters ? txtWhereFilter.Text : "";
             string previousWhereFilter = preserveFilters ? appliedWhereFilter : "";
 
+            bool tablesWereEnabled = lstTables.Enabled;
+            bool searchWasEnabled = txtSearch.Enabled;
+            bool toolbarWasEnabled = tableToolbar.Enabled;
+            bool actionsWereEnabled = actionPanel.Enabled;
+            bool gridWasEnabled = gridRows.Enabled;
+            lstTables.Enabled = false;
+            txtSearch.Enabled = false;
+            tableToolbar.Enabled = false;
+            actionPanel.Enabled = false;
+            gridRows.Enabled = false;
+            UseWaitCursor = true;
+            lblTableInfo.Text = $"Loading {tableName}...";
+
             try
             {
-                DataTable table = new DataTable();
-                DataTable constraints;
-                DataTable triggers;
-                DataTable indexes;
-                DataTable details;
-                List<string> primaryKeyColumns;
-                List<string> foreignKeyColumns;
-                string? rowIdColumnName = null;
-
-                using (OracleConnection connection = new OracleConnection(connectionString))
+                var loaded = await Task.Run(() =>
                 {
-                    connection.Open();
+                    DataTable table = new DataTable();
+                    DataTable constraints;
+                    DataTable triggers;
+                    DataTable indexes;
+                    DataTable details;
+                    List<string> primaryKeyColumns;
+                    List<string> foreignKeyColumns;
+                    string? rowIdColumnName = null;
 
-                    primaryKeyColumns = LoadPrimaryKeyColumns(connection, tableName);
-                    foreignKeyColumns = LoadForeignKeyColumns(connection, tableName);
-                    string selectQuery;
-                    if (primaryKeyColumns.Count == 0)
+                    using (OracleConnection connection = new OracleConnection(connectionString))
                     {
-                        rowIdColumnName =
-                            $"ORACLOVER_ROWID_{Guid.NewGuid():N}".ToUpperInvariant();
-                        selectQuery =
-                            $"SELECT t.*, ROWIDTOCHAR(t.ROWID) AS {QuoteIdentifier(rowIdColumnName)} " +
-                            $"FROM {QuoteIdentifier(tableName)} t";
-                    }
-                    else
-                    {
-                        selectQuery = $"SELECT * FROM {QuoteIdentifier(tableName)}";
+                        connection.Open();
+
+                        primaryKeyColumns = LoadPrimaryKeyColumns(connection, tableName);
+                        foreignKeyColumns = LoadForeignKeyColumns(connection, tableName);
+                        string selectQuery;
+                        if (primaryKeyColumns.Count == 0)
+                        {
+                            rowIdColumnName =
+                                $"ORACLOVER_ROWID_{Guid.NewGuid():N}".ToUpperInvariant();
+                            selectQuery =
+                                $"SELECT t.*, ROWIDTOCHAR(t.ROWID) AS {QuoteIdentifier(rowIdColumnName)} " +
+                                $"FROM {QuoteIdentifier(tableName)} t";
+                        }
+                        else
+                        {
+                            selectQuery = $"SELECT * FROM {QuoteIdentifier(tableName)}";
+                        }
+
+                        using (OracleCommand command = new OracleCommand(selectQuery, connection))
+                        using (OracleDataAdapter adapter = new OracleDataAdapter(command))
+                        {
+                            command.FetchSize = OracleFetchSizeBytes;
+                            adapter.Fill(table);
+                        }
+
+                        constraints = LoadMetadataTable(connection, tableName,
+                            "SELECT c.CONSTRAINT_NAME, " +
+                            "CASE c.CONSTRAINT_TYPE WHEN 'P' THEN 'PRIMARY KEY' " +
+                            "WHEN 'U' THEN 'UNIQUE' WHEN 'R' THEN 'FOREIGN KEY' " +
+                            "WHEN 'C' THEN 'CHECK' ELSE c.CONSTRAINT_TYPE END AS CONSTRAINT_TYPE, " +
+                            "c.STATUS, c.VALIDATED, cc.COLUMN_NAME, cc.POSITION, " +
+                            "r.OWNER AS REFERENCED_OWNER, r.TABLE_NAME AS REFERENCED_TABLE " +
+                            "FROM USER_CONSTRAINTS c " +
+                            "LEFT JOIN USER_CONS_COLUMNS cc ON cc.CONSTRAINT_NAME = c.CONSTRAINT_NAME " +
+                            "AND cc.TABLE_NAME = c.TABLE_NAME " +
+                            "LEFT JOIN ALL_CONSTRAINTS r ON r.OWNER = c.R_OWNER " +
+                            "AND r.CONSTRAINT_NAME = c.R_CONSTRAINT_NAME " +
+                            "WHERE c.TABLE_NAME = :tableName " +
+                            "ORDER BY c.CONSTRAINT_NAME, cc.POSITION");
+                        triggers = LoadMetadataTable(connection, tableName,
+                            "SELECT TRIGGER_NAME, TRIGGER_TYPE, TRIGGERING_EVENT, STATUS, " +
+                            "WHEN_CLAUSE, DESCRIPTION " +
+                            "FROM USER_TRIGGERS WHERE TABLE_NAME = :tableName " +
+                            "ORDER BY TRIGGER_NAME");
+                        indexes = LoadMetadataTable(connection, tableName,
+                            "SELECT i.INDEX_NAME, i.UNIQUENESS, i.STATUS, i.INDEX_TYPE, " +
+                            "i.TABLESPACE_NAME, c.COLUMN_NAME, c.COLUMN_POSITION, c.DESCEND " +
+                            "FROM USER_INDEXES i " +
+                            "LEFT JOIN USER_IND_COLUMNS c ON c.INDEX_NAME = i.INDEX_NAME " +
+                            "AND c.TABLE_NAME = i.TABLE_NAME " +
+                            "WHERE i.TABLE_NAME = :tableName " +
+                            "ORDER BY i.INDEX_NAME, c.COLUMN_POSITION");
+                        details = LoadMetadataTable(connection, tableName,
+                            "SELECT t.TABLE_NAME, t.TABLESPACE_NAME, t.NUM_ROWS, t.BLOCKS, " +
+                            "t.AVG_ROW_LEN, t.LAST_ANALYZED, t.PARTITIONED, t.TEMPORARY, " +
+                            "t.IOT_TYPE, c.COMMENTS " +
+                            "FROM USER_TABLES t " +
+                            "LEFT JOIN USER_TAB_COMMENTS c ON c.TABLE_NAME = t.TABLE_NAME " +
+                            "WHERE t.TABLE_NAME = :tableName");
                     }
 
-                    using (OracleCommand command = new OracleCommand(selectQuery, connection))
-                    using (OracleDataAdapter adapter = new OracleDataAdapter(command))
-                    {
-                        adapter.Fill(table);
-                    }
+                    return (
+                        Table: table,
+                        Constraints: constraints,
+                        Triggers: triggers,
+                        Indexes: indexes,
+                        Details: details,
+                        PrimaryKeyColumns: primaryKeyColumns,
+                        ForeignKeyColumns: foreignKeyColumns,
+                        RowIdColumnName: rowIdColumnName);
+                });
 
-                    constraints = LoadMetadataTable(connection, tableName,
-                        "SELECT c.CONSTRAINT_NAME, " +
-                        "CASE c.CONSTRAINT_TYPE WHEN 'P' THEN 'PRIMARY KEY' " +
-                        "WHEN 'U' THEN 'UNIQUE' WHEN 'R' THEN 'FOREIGN KEY' " +
-                        "WHEN 'C' THEN 'CHECK' ELSE c.CONSTRAINT_TYPE END AS CONSTRAINT_TYPE, " +
-                        "c.STATUS, c.VALIDATED, cc.COLUMN_NAME, cc.POSITION, " +
-                        "r.OWNER AS REFERENCED_OWNER, r.TABLE_NAME AS REFERENCED_TABLE " +
-                        "FROM USER_CONSTRAINTS c " +
-                        "LEFT JOIN USER_CONS_COLUMNS cc ON cc.CONSTRAINT_NAME = c.CONSTRAINT_NAME " +
-                        "AND cc.TABLE_NAME = c.TABLE_NAME " +
-                        "LEFT JOIN ALL_CONSTRAINTS r ON r.OWNER = c.R_OWNER " +
-                        "AND r.CONSTRAINT_NAME = c.R_CONSTRAINT_NAME " +
-                        "WHERE c.TABLE_NAME = :tableName " +
-                        "ORDER BY c.CONSTRAINT_NAME, cc.POSITION");
-                    triggers = LoadMetadataTable(connection, tableName,
-                        "SELECT TRIGGER_NAME, TRIGGER_TYPE, TRIGGERING_EVENT, STATUS, " +
-                        "WHEN_CLAUSE, DESCRIPTION " +
-                        "FROM USER_TRIGGERS WHERE TABLE_NAME = :tableName " +
-                        "ORDER BY TRIGGER_NAME");
-                    indexes = LoadMetadataTable(connection, tableName,
-                        "SELECT i.INDEX_NAME, i.UNIQUENESS, i.STATUS, i.INDEX_TYPE, " +
-                        "i.TABLESPACE_NAME, c.COLUMN_NAME, c.COLUMN_POSITION, c.DESCEND " +
-                        "FROM USER_INDEXES i " +
-                        "LEFT JOIN USER_IND_COLUMNS c ON c.INDEX_NAME = i.INDEX_NAME " +
-                        "AND c.TABLE_NAME = i.TABLE_NAME " +
-                        "WHERE i.TABLE_NAME = :tableName " +
-                        "ORDER BY i.INDEX_NAME, c.COLUMN_POSITION");
-                    details = LoadMetadataTable(connection, tableName,
-                        "SELECT t.TABLE_NAME, t.TABLESPACE_NAME, t.NUM_ROWS, t.BLOCKS, " +
-                        "t.AVG_ROW_LEN, t.LAST_ANALYZED, t.PARTITIONED, t.TEMPORARY, " +
-                        "t.IOT_TYPE, c.COMMENTS " +
-                        "FROM USER_TABLES t " +
-                        "LEFT JOIN USER_TAB_COMMENTS c ON c.TABLE_NAME = t.TABLE_NAME " +
-                        "WHERE t.TABLE_NAME = :tableName");
-                }
-
-                currentTable = table;
+                if (IsDisposed || Disposing) return;
                 currentTableName = tableName;
-                currentPrimaryKeyColumns = primaryKeyColumns;
-                currentRowIdColumnName = rowIdColumnName;
+                currentPrimaryKeyColumns = loaded.PrimaryKeyColumns;
+                currentForeignKeyColumns = loaded.ForeignKeyColumns;
+                currentRowIdColumnName = loaded.RowIdColumnName;
                 editingWithoutPrimaryKey = false;
-                appliedWhereFilter = previousWhereFilter;
-                txtRowFilter.Text = previousTextFilter;
-                txtWhereFilter.Text = previousWhereText;
-                table.DefaultView.RowFilter = BuildCombinedRowFilter(
-                    table, previousTextFilter, previousWhereFilter);
-                gridRows.DataSource = table;
-                ApplyColumnStyles(primaryKeyColumns, foreignKeyColumns);
-                if (rowIdColumnName != null && gridRows.Columns.Contains(rowIdColumnName))
-                {
-                    gridRows.Columns[rowIdColumnName].Visible = false;
-                }
-                gridConstraints.DataSource = constraints;
-                gridTriggers.DataSource = triggers;
-                gridIndexes.DataSource = indexes;
-                gridTableDetails.DataSource = details;
-
-                bool canEdit = currentPrimaryKeyColumns.Count > 0;
-                gridRows.ReadOnly = !canEdit;
-                btnEnableEditing.Visible = !canEdit && rowIdColumnName != null;
-                UpdateTableInfo();
-
-                UpdateActionButtons();
+                BindLoadedTable(
+                    loaded.Table,
+                    previousTextFilter,
+                    previousWhereText,
+                    previousWhereFilter);
+                gridConstraints.DataSource = loaded.Constraints;
+                gridTriggers.DataSource = loaded.Triggers;
+                gridIndexes.DataSource = loaded.Indexes;
+                gridTableDetails.DataSource = loaded.Details;
             }
             catch (Exception ex)
             {
+                if (IsDisposed || Disposing) return;
                 RestoreTableSelection();
                 MessageBox.Show($"Error loading table {tableName}: {ex.Message}", "Error",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+            finally
+            {
+                if (!IsDisposed && !Disposing)
+                {
+                    lstTables.Enabled = tablesWereEnabled;
+                    txtSearch.Enabled = searchWasEnabled;
+                    tableToolbar.Enabled = toolbarWasEnabled;
+                    actionPanel.Enabled = actionsWereEnabled;
+                    gridRows.Enabled = gridWasEnabled;
+                    UseWaitCursor = false;
+                }
+            }
+        }
+
+        private void BindLoadedTable(
+            DataTable table,
+            string textFilter,
+            string whereText,
+            string whereFilter)
+        {
+            currentTable = table;
+            appliedWhereFilter = whereFilter;
+            txtRowFilter.Text = textFilter;
+            txtWhereFilter.Text = whereText;
+            table.DefaultView.RowFilter = BuildCombinedRowFilter(
+                table, textFilter, whereFilter);
+            gridRows.DataSource = table;
+            ApplyColumnStyles(currentPrimaryKeyColumns, currentForeignKeyColumns);
+            if (currentRowIdColumnName != null &&
+                gridRows.Columns.Contains(currentRowIdColumnName))
+            {
+                gridRows.Columns[currentRowIdColumnName].Visible = false;
+            }
+            gridRows.AutoResizeColumns(DataGridViewAutoSizeColumnsMode.ColumnHeader);
+
+            bool canEdit = currentPrimaryKeyColumns.Count > 0;
+            gridRows.ReadOnly = !canEdit && !editingWithoutPrimaryKey;
+            btnEnableEditing.Visible =
+                !canEdit && currentRowIdColumnName != null && !editingWithoutPrimaryKey;
+            UpdateActionButtons();
         }
 
         private static List<string> LoadPrimaryKeyColumns(OracleConnection connection, string tableName)
@@ -682,7 +741,7 @@ namespace Oraclover
             UpdateActionButtons();
         }
 
-        private void BtnRefreshTable_Click(object? sender, EventArgs e)
+        private async void BtnRefreshTable_Click(object? sender, EventArgs e)
         {
             if (currentTableName == null) return;
             if (!gridRows.EndEdit())
@@ -703,7 +762,7 @@ namespace Oraclover
                 if (result != DialogResult.Yes) return;
             }
 
-            LoadTable(currentTableName, preserveFilters: true);
+            await LoadTableAsync(currentTableName, preserveFilters: true);
         }
 
         private void BtnExportCsv_Click(object? sender, EventArgs e)

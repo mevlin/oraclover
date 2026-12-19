@@ -207,7 +207,7 @@ namespace Oraclover
             gridRows.AllowUserToAddRows = false;
             gridRows.AllowUserToDeleteRows = false;
             gridRows.AlternatingRowsDefaultCellStyle.BackColor = System.Drawing.Color.FromArgb(245, 245, 245);
-            gridRows.AutoSizeColumnsMode = System.Windows.Forms.DataGridViewAutoSizeColumnsMode.DisplayedCells;
+            gridRows.AutoSizeColumnsMode = System.Windows.Forms.DataGridViewAutoSizeColumnsMode.None;
             gridRows.CellBorderStyle = System.Windows.Forms.DataGridViewCellBorderStyle.Single;
             gridRows.ColumnHeadersDefaultCellStyle.Font =
                 new System.Drawing.Font(gridRows.Font, System.Drawing.FontStyle.Bold);
@@ -323,6 +323,7 @@ namespace Oraclover
             btnEnableEditing.TabIndex = 2;
             btnEnableEditing.Text = "Enable editing anyway";
             btnEnableEditing.UseVisualStyleBackColor = true;
+
             btnEnableEditing.Visible = false;
 
             AutoScaleDimensions = new System.Drawing.SizeF(7F, 15F);
