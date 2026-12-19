@@ -68,9 +68,10 @@ namespace Oraclover
                         using (OracleDataReader reader = command.ExecuteReader())
                         {
                             while (reader.Read())
-                            {   
-                                allTables.Add(reader["TABLE_NAME"].ToString());
-                                lstTables.Items.Add(reader["TABLE_NAME"].ToString());
+                            {
+                                string tableName = reader.GetString(0);
+                                allTables.Add(tableName);
+                                lstTables.Items.Add(tableName);
                             }
                         }
                     }
