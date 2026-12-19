@@ -7,8 +7,17 @@ namespace Oraclover
         private System.ComponentModel.IContainer? components = null;
         private System.Windows.Forms.ListBox lstTables = null!;
         private System.Windows.Forms.Label lblStatus = null!;
+        private System.Windows.Forms.Label lblTableSummary = null!;
         private System.Windows.Forms.TextBox txtSearch = null!;
         private System.Windows.Forms.SplitContainer splitBrowser = null!;
+        private System.Windows.Forms.FlowLayoutPanel tableToolbar = null!;
+        private System.Windows.Forms.TextBox txtRowFilter = null!;
+        private System.Windows.Forms.Label lblWhere = null!;
+        private System.Windows.Forms.TextBox txtWhereFilter = null!;
+        private System.Windows.Forms.Button btnApplyWhere = null!;
+        private System.Windows.Forms.Button btnRefreshTable = null!;
+        private System.Windows.Forms.Button btnExportCsv = null!;
+        private System.Windows.Forms.Panel tabHeaderFill = null!;
         private System.Windows.Forms.DataGridView gridRows = null!;
         private System.Windows.Forms.Label lblTableInfo = null!;
         private System.Windows.Forms.FlowLayoutPanel actionPanel = null!;
@@ -40,8 +49,17 @@ namespace Oraclover
         {
             lstTables = new System.Windows.Forms.ListBox();
             lblStatus = new System.Windows.Forms.Label();
+            lblTableSummary = new System.Windows.Forms.Label();
             txtSearch = new System.Windows.Forms.TextBox();
             splitBrowser = new System.Windows.Forms.SplitContainer();
+            tableToolbar = new System.Windows.Forms.FlowLayoutPanel();
+            txtRowFilter = new System.Windows.Forms.TextBox();
+            lblWhere = new System.Windows.Forms.Label();
+            txtWhereFilter = new System.Windows.Forms.TextBox();
+            btnApplyWhere = new System.Windows.Forms.Button();
+            btnRefreshTable = new System.Windows.Forms.Button();
+            btnExportCsv = new System.Windows.Forms.Button();
+            tabHeaderFill = new System.Windows.Forms.Panel();
             gridRows = new System.Windows.Forms.DataGridView();
             lblTableInfo = new System.Windows.Forms.Label();
             actionPanel = new System.Windows.Forms.FlowLayoutPanel();
@@ -79,15 +97,26 @@ namespace Oraclover
             lblStatus.BackColor = System.Drawing.Color.Green;
             lblStatus.Font = new System.Drawing.Font("Arial", 10F, System.Drawing.FontStyle.Bold);
             lblStatus.ForeColor = System.Drawing.Color.Black;
-            lblStatus.Location = new System.Drawing.Point(10, 34);
+            lblStatus.Location = new System.Drawing.Point(10, 30);
             lblStatus.Name = "lblStatus";
             lblStatus.Size = new System.Drawing.Size(150, 30);
             lblStatus.TabIndex = 0;
             lblStatus.Text = "Disconnected";
             lblStatus.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
 
+            lblTableSummary.Anchor = System.Windows.Forms.AnchorStyles.Top
+                | System.Windows.Forms.AnchorStyles.Left
+                | System.Windows.Forms.AnchorStyles.Right;
+            lblTableSummary.Location = new System.Drawing.Point(180, 30);
+            lblTableSummary.Name = "lblTableSummary";
+            lblTableSummary.Padding = new System.Windows.Forms.Padding(8, 0, 0, 0);
+            lblTableSummary.Size = new System.Drawing.Size(990, 30);
+            lblTableSummary.TabIndex = 1;
+            lblTableSummary.Text = "Select a table to inspect its data and metadata.";
+            lblTableSummary.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
+
             txtSearch.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left;
-            txtSearch.Location = new System.Drawing.Point(10, 70);
+            txtSearch.Location = new System.Drawing.Point(10, 64);
             txtSearch.Name = "txtSearch";
             txtSearch.PlaceholderText = "Search tables...";
             txtSearch.Size = new System.Drawing.Size(250, 23);
@@ -98,12 +127,14 @@ namespace Oraclover
                 | System.Windows.Forms.AnchorStyles.Bottom
                 | System.Windows.Forms.AnchorStyles.Left
                 | System.Windows.Forms.AnchorStyles.Right;
-            splitBrowser.Location = new System.Drawing.Point(10, 104);
+            splitBrowser.Location = new System.Drawing.Point(10, 96);
             splitBrowser.Name = "splitBrowser";
             splitBrowser.Panel1.Controls.Add(lstTables);
             splitBrowser.Panel1MinSize = 160;
             splitBrowser.Panel2.Controls.Add(tabTableView);
-            splitBrowser.Size = new System.Drawing.Size(1160, 638);
+            splitBrowser.Panel2.Controls.Add(tableToolbar);
+            splitBrowser.Panel2.Controls.Add(tabHeaderFill);
+            splitBrowser.Size = new System.Drawing.Size(1160, 646);
             splitBrowser.SplitterDistance = 250;
             splitBrowser.TabIndex = 2;
 
@@ -112,6 +143,66 @@ namespace Oraclover
             lstTables.ItemHeight = 15;
             lstTables.Name = "lstTables";
             lstTables.TabIndex = 0;
+
+            tableToolbar.Controls.Add(txtRowFilter);
+            tableToolbar.Controls.Add(lblWhere);
+            tableToolbar.Controls.Add(txtWhereFilter);
+            tableToolbar.Controls.Add(btnApplyWhere);
+            tableToolbar.Controls.Add(btnRefreshTable);
+            tableToolbar.Controls.Add(btnExportCsv);
+            tableToolbar.Dock = System.Windows.Forms.DockStyle.Top;
+            tableToolbar.FlowDirection = System.Windows.Forms.FlowDirection.LeftToRight;
+            tableToolbar.Name = "tableToolbar";
+            tableToolbar.Padding = new System.Windows.Forms.Padding(4);
+            tableToolbar.Size = new System.Drawing.Size(906, 38);
+            tableToolbar.TabIndex = 0;
+            tableToolbar.WrapContents = false;
+
+            txtRowFilter.Margin = new System.Windows.Forms.Padding(2, 3, 8, 3);
+            txtRowFilter.Name = "txtRowFilter";
+            txtRowFilter.PlaceholderText = "Filter text columns...";
+            txtRowFilter.Size = new System.Drawing.Size(180, 23);
+            txtRowFilter.TabIndex = 0;
+
+            lblWhere.AutoSize = true;
+            lblWhere.Margin = new System.Windows.Forms.Padding(2, 7, 2, 2);
+            lblWhere.Name = "lblWhere";
+            lblWhere.Size = new System.Drawing.Size(39, 15);
+            lblWhere.TabIndex = 1;
+            lblWhere.Text = "WHERE";
+
+            txtWhereFilter.Margin = new System.Windows.Forms.Padding(2, 3, 5, 3);
+            txtWhereFilter.Name = "txtWhereFilter";
+            txtWhereFilter.PlaceholderText = "ID > 1000 AND NAME LIKE '%TEST%'";
+            txtWhereFilter.Size = new System.Drawing.Size(300, 23);
+            txtWhereFilter.TabIndex = 2;
+
+            btnApplyWhere.Margin = new System.Windows.Forms.Padding(2);
+            btnApplyWhere.Enabled = false;
+            btnApplyWhere.Name = "btnApplyWhere";
+            btnApplyWhere.Size = new System.Drawing.Size(80, 28);
+            btnApplyWhere.TabIndex = 3;
+            btnApplyWhere.Text = "Apply";
+            btnApplyWhere.UseVisualStyleBackColor = true;
+
+            btnRefreshTable.Margin = new System.Windows.Forms.Padding(2);
+            btnRefreshTable.Enabled = false;
+            btnRefreshTable.Name = "btnRefreshTable";
+            btnRefreshTable.Size = new System.Drawing.Size(90, 28);
+            btnRefreshTable.TabIndex = 4;
+            btnRefreshTable.Text = "Refresh";
+            btnRefreshTable.UseVisualStyleBackColor = true;
+
+            btnExportCsv.Margin = new System.Windows.Forms.Padding(2);
+            btnExportCsv.Enabled = false;
+            btnExportCsv.Name = "btnExportCsv";
+            btnExportCsv.Size = new System.Drawing.Size(100, 28);
+            btnExportCsv.TabIndex = 5;
+            btnExportCsv.Text = "Export CSV";
+            btnExportCsv.UseVisualStyleBackColor = true;
+
+            tabHeaderFill.Name = "tabHeaderFill";
+            tabHeaderFill.Visible = false;
 
             gridRows.AllowUserToAddRows = false;
             gridRows.AllowUserToDeleteRows = false;
@@ -182,6 +273,8 @@ namespace Oraclover
             tabTableView.Controls.Add(tabIndexes);
             tabTableView.Controls.Add(tabDetails);
             tabTableView.Dock = System.Windows.Forms.DockStyle.Fill;
+            tabTableView.DrawMode = System.Windows.Forms.TabDrawMode.OwnerDrawFixed;
+            tabTableView.ItemSize = new System.Drawing.Size(110, 26);
             tabTableView.Location = new System.Drawing.Point(0, 0);
             tabTableView.Name = "tabTableView";
             tabTableView.SelectedIndex = 0;
@@ -237,6 +330,7 @@ namespace Oraclover
             ClientSize = new System.Drawing.Size(1180, 776);
             Controls.Add(splitBrowser);
             Controls.Add(txtSearch);
+            Controls.Add(lblTableSummary);
             Controls.Add(lblStatus);
             MinimumSize = new System.Drawing.Size(800, 530);
             Name = "DatabaseBrowserForm";

@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Data;
 using System.Drawing;
 using System.IO;
+using System.Globalization;
 using System.Reflection;
+using System.Text;
 using System.Windows.Forms;
 using Oracle.ManagedDataAccess.Client;
 
@@ -19,6 +21,7 @@ namespace Oraclover
         private string? currentTableName;
         private List<string> currentPrimaryKeyColumns = new List<string>();
         private string? currentRowIdColumnName;
+        private string appliedWhereFilter = "";
         private bool editingWithoutPrimaryKey;
         private bool isDarkMode;
         private bool isConnected;
@@ -28,6 +31,11 @@ namespace Oraclover
             InitializeComponent();
             this.connectionString = connectionString;
             InitializeDiagnosticsMenu();
+            ShowIcon = true;
+            splitBrowser.Panel2.Resize += (_, _) => UpdateTabHeaderFill();
+            tabTableView.SizeChanged += (_, _) => UpdateTabHeaderFill();
+            tabTableView.HandleCreated += (_, _) => UpdateTabHeaderFill();
+            Shown += (_, _) => UpdateTabHeaderFill();
 
             Version? appVersion = Assembly.GetExecutingAssembly().GetName().Version;
             string versionText = appVersion != null
@@ -36,7 +44,12 @@ namespace Oraclover
             Text = $"Oraclover {versionText}";
 
             string iconPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "icon.ico");
-            if (File.Exists(iconPath)) Icon = new Icon(iconPath);
+            Icon? applicationIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            if (applicationIcon == null && File.Exists(iconPath))
+            {
+                applicationIcon = new Icon(iconPath);
+            }
+            if (applicationIcon != null) Icon = applicationIcon;
 
             isConnected = TestConnection();
             UpdateConnectionStatus(isConnected);
@@ -46,9 +59,15 @@ namespace Oraclover
             btnCommit.Click += BtnCommit_Click;
             btnRollback.Click += BtnRollback_Click;
             btnEnableEditing.Click += BtnEnableEditing_Click;
+            btnRefreshTable.Click += BtnRefreshTable_Click;
+            btnExportCsv.Click += BtnExportCsv_Click;
+            btnApplyWhere.Click += BtnApplyWhere_Click;
+            txtRowFilter.TextChanged += TxtRowFilter_TextChanged;
             gridRows.CellValueChanged += GridRows_CellValueChanged;
             gridRows.CellFormatting += GridRows_CellFormatting;
+            tabTableView.DrawItem += TabTableView_DrawItem;
             FormClosing += DatabaseBrowserForm_FormClosing;
+            UpdateTabHeaderFill();
         }
 
         private void InitializeDiagnosticsMenu()
@@ -193,10 +212,72 @@ namespace Oraclover
 
             ThemeManager.Apply(this, enabled);
             UpdateConnectionStatus(isConnected);
+            tabTableView.Invalidate();
+            UpdateTabHeaderFill();
             foreach (SqlWorksheetForm worksheet in openWorksheets)
             {
                 ThemeManager.Apply(worksheet, enabled);
             }
+        }
+
+        private void TabTableView_DrawItem(object? sender, DrawItemEventArgs e)
+        {
+            if (e.Index < 0 || e.Index >= tabTableView.TabPages.Count) return;
+
+            bool selected = (e.State & DrawItemState.Selected) != 0;
+            Color background = isDarkMode
+                ? selected ? Color.FromArgb(55, 55, 58) : Color.FromArgb(40, 40, 42)
+                : selected ? SystemColors.Window : Color.FromArgb(230, 230, 230);
+            Color foreground = isDarkMode
+                ? Color.FromArgb(230, 230, 230)
+                : SystemColors.ControlText;
+
+            using SolidBrush backgroundBrush = new SolidBrush(background);
+            using Pen borderPen = new Pen(isDarkMode
+                ? Color.FromArgb(70, 70, 74)
+                : SystemColors.ControlDark);
+            e.Graphics.FillRectangle(backgroundBrush, e.Bounds);
+            e.Graphics.DrawRectangle(borderPen,
+                e.Bounds.X, e.Bounds.Y, e.Bounds.Width - 1, e.Bounds.Height - 1);
+            TextRenderer.DrawText(
+                e.Graphics,
+                tabTableView.TabPages[e.Index].Text,
+                e.Font,
+                e.Bounds,
+                foreground,
+                TextFormatFlags.HorizontalCenter |
+                    TextFormatFlags.VerticalCenter |
+                    TextFormatFlags.EndEllipsis);
+        }
+
+        private void UpdateTabHeaderFill()
+        {
+            if (!splitBrowser.Panel2.IsHandleCreated ||
+                !tabTableView.IsHandleCreated ||
+                tabTableView.TabPages.Count == 0)
+            {
+                return;
+            }
+
+            Rectangle lastTab = tabTableView.GetTabRect(tabTableView.TabPages.Count - 1);
+            int left = tabTableView.Left + lastTab.Right - 1;
+            int width = splitBrowser.Panel2.ClientSize.Width - left;
+            if (width <= 0)
+            {
+                tabHeaderFill.Visible = false;
+                return;
+            }
+
+            tabHeaderFill.Bounds = new Rectangle(
+                left,
+                tabTableView.Top + lastTab.Top,
+                width,
+                lastTab.Height);
+            tabHeaderFill.BackColor = isDarkMode
+                ? Color.FromArgb(30, 30, 30)
+                : SystemColors.Control;
+            tabHeaderFill.Visible = true;
+            tabHeaderFill.BringToFront();
         }
 
         private void LoadTables()
@@ -251,8 +332,12 @@ namespace Oraclover
             LoadTable(selectedTable);
         }
 
-        private void LoadTable(string tableName)
+        private void LoadTable(string tableName, bool preserveFilters = false)
         {
+            string previousTextFilter = preserveFilters ? txtRowFilter.Text : "";
+            string previousWhereText = preserveFilters ? txtWhereFilter.Text : "";
+            string previousWhereFilter = preserveFilters ? appliedWhereFilter : "";
+
             try
             {
                 DataTable table = new DataTable();
@@ -331,6 +416,11 @@ namespace Oraclover
                 currentPrimaryKeyColumns = primaryKeyColumns;
                 currentRowIdColumnName = rowIdColumnName;
                 editingWithoutPrimaryKey = false;
+                appliedWhereFilter = previousWhereFilter;
+                txtRowFilter.Text = previousTextFilter;
+                txtWhereFilter.Text = previousWhereText;
+                table.DefaultView.RowFilter = BuildCombinedRowFilter(
+                    table, previousTextFilter, previousWhereFilter);
                 gridRows.DataSource = table;
                 ApplyColumnStyles(primaryKeyColumns, foreignKeyColumns);
                 if (rowIdColumnName != null && gridRows.Columns.Contains(rowIdColumnName))
@@ -592,6 +682,184 @@ namespace Oraclover
             UpdateActionButtons();
         }
 
+        private void BtnRefreshTable_Click(object? sender, EventArgs e)
+        {
+            if (currentTableName == null) return;
+            if (!gridRows.EndEdit())
+            {
+                MessageBox.Show("Correct or roll back the invalid cell value before refreshing.",
+                    "Cannot refresh", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (currentTable?.GetChanges(DataRowState.Modified) != null)
+            {
+                DialogResult result = MessageBox.Show(
+                    "Refreshing will discard staged edits. Continue?",
+                    "Discard staged edits",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2);
+                if (result != DialogResult.Yes) return;
+            }
+
+            LoadTable(currentTableName, preserveFilters: true);
+        }
+
+        private void BtnExportCsv_Click(object? sender, EventArgs e)
+        {
+            if (currentTable == null || currentTableName == null) return;
+
+            using SaveFileDialog dialog = new SaveFileDialog
+            {
+                AddExtension = true,
+                DefaultExt = "csv",
+                FileName = $"{currentTableName}.csv",
+                Filter = "CSV files (*.csv)|*.csv|All files (*.*)|*.*",
+                OverwritePrompt = true
+            };
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+            try
+            {
+                List<DataGridViewColumn> columns = new List<DataGridViewColumn>();
+                foreach (DataGridViewColumn column in gridRows.Columns)
+                {
+                    if (column.Visible &&
+                        !string.Equals(column.Name, currentRowIdColumnName, StringComparison.Ordinal))
+                    {
+                        columns.Add(column);
+                    }
+                }
+
+                using StreamWriter writer = new StreamWriter(dialog.FileName, false, new UTF8Encoding(true));
+                writer.WriteLine(string.Join(",", columns.ConvertAll(column => EscapeCsv(column.HeaderText))));
+                foreach (DataGridViewRow row in gridRows.Rows)
+                {
+                    if (row.IsNewRow) continue;
+
+                    List<string> values = new List<string>(columns.Count);
+                    foreach (DataGridViewColumn column in columns)
+                    {
+                        values.Add(EscapeCsv(row.Cells[column.Index].Value));
+                    }
+                    writer.WriteLine(string.Join(",", values));
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Unable to export CSV: {ex.Message}", "Export failed",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void TxtRowFilter_TextChanged(object? sender, EventArgs e)
+        {
+            if (currentTable == null) return;
+
+            currentTable.DefaultView.RowFilter = BuildCombinedRowFilter(
+                currentTable, txtRowFilter.Text.Trim(), appliedWhereFilter);
+            UpdateTableInfo();
+        }
+
+        private void BtnApplyWhere_Click(object? sender, EventArgs e)
+        {
+            if (currentTable == null) return;
+
+            try
+            {
+                string condition = NormalizeWhereCondition(txtWhereFilter.Text);
+                currentTable.DefaultView.RowFilter = BuildCombinedRowFilter(
+                    currentTable, txtRowFilter.Text.Trim(), condition);
+                appliedWhereFilter = condition;
+                UpdateTableInfo();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Invalid WHERE condition: {ex.Message}", "Filter rows",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private static string NormalizeWhereCondition(string condition)
+        {
+            condition = condition.Trim();
+            if (condition.StartsWith("WHERE ", StringComparison.OrdinalIgnoreCase))
+            {
+                condition = condition.Substring(6).Trim();
+            }
+
+            if (condition.Contains(';'))
+            {
+                throw new FormatException("Enter a condition only; semicolons are not allowed.");
+            }
+
+            return condition;
+        }
+
+        private string BuildCombinedRowFilter(
+            DataTable table,
+            string textFilter,
+            string whereFilter)
+        {
+            List<string> expressions = new List<string>();
+            string textExpression = BuildRowFilter(table, textFilter);
+            if (textExpression.Length > 0) expressions.Add($"({textExpression})");
+            if (whereFilter.Length > 0) expressions.Add($"({whereFilter})");
+            return string.Join(" AND ", expressions);
+        }
+
+        private string BuildRowFilter(DataTable table, string searchText)
+        {
+            if (searchText.Length == 0) return "";
+
+            StringBuilder escapedSearch = new StringBuilder();
+            foreach (char character in searchText)
+            {
+                switch (character)
+                {
+                    case '\'':
+                        escapedSearch.Append("''");
+                        break;
+                    case '[':
+                        escapedSearch.Append("[[]");
+                        break;
+                    case '%':
+                        escapedSearch.Append("[%]");
+                        break;
+                    case '*':
+                        escapedSearch.Append("[*]");
+                        break;
+                    default:
+                        escapedSearch.Append(character);
+                        break;
+                }
+            }
+
+            List<string> expressions = new List<string>();
+            foreach (DataColumn column in table.Columns)
+            {
+                if (column.DataType != typeof(string) ||
+                    string.Equals(column.ColumnName, currentRowIdColumnName, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                string escapedColumn = column.ColumnName.Replace("]", "]]");
+                expressions.Add($"[{escapedColumn}] LIKE '%{escapedSearch}%'");
+            }
+
+            return string.Join(" OR ", expressions);
+        }
+
+        private static string EscapeCsv(object? value)
+        {
+            string text = value == null || value == DBNull.Value
+                ? ""
+                : Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
+            return $"\"{text.Replace("\"", "\"\"")}\"";
+        }
+
         private void BtnEnableEditing_Click(object? sender, EventArgs e)
         {
             if (currentTable == null ||
@@ -641,6 +909,7 @@ namespace Oraclover
 
         private void UpdateActionButtons()
         {
+            UpdateTableInfo();
             bool canCommit = currentTable != null &&
                 (currentPrimaryKeyColumns.Count > 0 || editingWithoutPrimaryKey) &&
                 currentTable.GetChanges(DataRowState.Modified) != null;
@@ -653,11 +922,20 @@ namespace Oraclover
             if (currentTable == null || currentTableName == null)
             {
                 lblTableInfo.Text = "Select a table to view its columns and rows.";
+                lblTableSummary.Text = "Select a table to inspect its data and metadata.";
+                btnRefreshTable.Enabled = false;
+                btnExportCsv.Enabled = false;
+                btnApplyWhere.Enabled = false;
                 return;
             }
 
             int columnCount = currentTable.Columns.Count -
                 (currentRowIdColumnName == null ? 0 : 1);
+            int visibleRows = currentTable.DefaultView.Count;
+            int totalRows = currentTable.Rows.Count;
+            string rowCount = visibleRows == totalRows
+                ? $"{totalRows} rows"
+                : $"{visibleRows} of {totalRows} rows";
             string editStatus = currentPrimaryKeyColumns.Count > 0
                 ? ""
                 : editingWithoutPrimaryKey
@@ -666,7 +944,14 @@ namespace Oraclover
                         ? " (read-only: no primary key; editing by ROWID is available)"
                         : " (read-only: no primary key or usable ROWID)";
             lblTableInfo.Text =
-                $"{currentTableName} — {columnCount} columns, {currentTable.Rows.Count} rows{editStatus}";
+                $"{currentTableName} — {columnCount} columns, {rowCount}{editStatus}";
+            bool changesPending = currentTable.GetChanges(DataRowState.Modified) != null;
+            lblTableSummary.Text =
+                $"Selected table: {currentTableName} | {columnCount} columns | {rowCount}" +
+                (changesPending ? " | staged edits not committed" : "");
+            btnRefreshTable.Enabled = true;
+            btnExportCsv.Enabled = true;
+            btnApplyWhere.Enabled = true;
         }
 
         private void RestoreTableSelection()

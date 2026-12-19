@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace Oraclover
@@ -58,16 +59,23 @@ namespace Oraclover
             {
                 textBox.BackColor = surface;
                 textBox.ForeColor = foreground;
+                ApplyNativeTheme(textBox, darkMode);
             }
             else if (root is ListBox listBox)
             {
                 listBox.BackColor = surface;
                 listBox.ForeColor = foreground;
+                ApplyNativeTheme(listBox, darkMode);
             }
             else if (root is SplitContainer splitContainer)
             {
                 splitContainer.Panel1.BackColor = background;
                 splitContainer.Panel2.BackColor = background;
+            }
+
+            if (root is DataGridView)
+            {
+                ApplyNativeTheme(root, darkMode);
             }
 
             if (root is ToolStrip toolStrip)
@@ -103,6 +111,31 @@ namespace Oraclover
                 }
             }
         }
+
+        private static void ApplyNativeTheme(Control control, bool darkMode)
+        {
+            control.Tag = darkMode;
+            control.HandleCreated -= NativeThemeHandleCreated;
+            control.HandleCreated += NativeThemeHandleCreated;
+            if (control.IsHandleCreated)
+            {
+                SetWindowTheme(control.Handle, darkMode ? "DarkMode_Explorer" : null, null);
+            }
+        }
+
+        private static void NativeThemeHandleCreated(object? sender, System.EventArgs e)
+        {
+            if (sender is Control control && control.Tag is bool darkMode)
+            {
+                SetWindowTheme(control.Handle, darkMode ? "DarkMode_Explorer" : null, null);
+            }
+        }
+
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+        private static extern int SetWindowTheme(
+            System.IntPtr windowHandle,
+            string? applicationName,
+            string? subIdList);
 
         private sealed class ThemeColorTable : ProfessionalColorTable
         {

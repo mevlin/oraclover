@@ -10,6 +10,7 @@ releases/
 *.csproj.user
 *.user
 .DS_Store
+*.png
 
 # Crash dumps / logs
 *.log
