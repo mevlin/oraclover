@@ -16,7 +16,7 @@ static class Program
 
         if (loginForm.ShowDialog() == DialogResult.OK)
         {
-            Application.Run(new Form1(loginForm.ConnectionString));
+            Application.Run(new DatabaseBrowserForm(loginForm.ConnectionString));
         }
     }    
 }

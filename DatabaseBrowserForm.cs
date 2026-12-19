@@ -6,13 +6,13 @@ using Oracle.ManagedDataAccess.Client;
 
 namespace Oraclover
 {
-    public partial class Form1 : Form
+    public partial class DatabaseBrowserForm : Form
     {
         // Adjust to your host, port, service name, and user
         private readonly string connectionString;
         private List<string> allTables = new List<string>();
 
-        public Form1(string connectionString)
+        public DatabaseBrowserForm(string connectionString)
         {
             InitializeComponent();
             this.Text = "Oraclover";

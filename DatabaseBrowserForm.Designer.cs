@@ -1,6 +1,6 @@
 ﻿namespace Oraclover
 {
-    partial class Form1
+    partial class DatabaseBrowserForm
     {
         private System.ComponentModel.IContainer components = null;
         private System.Windows.Forms.ListBox lstTables;
