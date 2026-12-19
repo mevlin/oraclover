@@ -19,9 +19,12 @@
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="11.0.0-rc.3.26522.148" />
   </ItemGroup>
 
-  <Target Name="CopyVersionedExe" AfterTargets="Publish">
+  <Target Name="CopyDatedExe" AfterTargets="Publish">
+    <PropertyGroup>
+      <ReleaseDate>$([System.DateTime]::Now.ToString('yy.MM.dd'))</ReleaseDate>
+    </PropertyGroup>
     <MakeDir Directories="$(MSBuildProjectDirectory)\releases" />
-    <Copy SourceFiles="$(PublishDir)Oraclover.exe" DestinationFiles="$(MSBuildProjectDirectory)\releases\Oraclover_v$(Version).exe" />
+    <Copy SourceFiles="$(PublishDir)Oraclover.exe" DestinationFiles="$(MSBuildProjectDirectory)\releases\Oraclover_$(ReleaseDate).exe" />
   </Target>
 
 </Project>
