@@ -13,16 +13,21 @@ namespace Oraclover
     {
         private readonly string connectionString;
         private readonly List<string> allTables = new List<string>();
+        private readonly List<SqlWorksheetForm> openWorksheets = new List<SqlWorksheetForm>();
+        private ToolStripButton? themeToggleButton;
         private DataTable? currentTable;
         private string? currentTableName;
         private List<string> currentPrimaryKeyColumns = new List<string>();
         private string? currentRowIdColumnName;
         private bool editingWithoutPrimaryKey;
+        private bool isDarkMode;
+        private bool isConnected;
 
         public DatabaseBrowserForm(string connectionString)
         {
             InitializeComponent();
             this.connectionString = connectionString;
+            InitializeDiagnosticsMenu();
 
             Version? appVersion = Assembly.GetExecutingAssembly().GetName().Version;
             string versionText = appVersion != null
@@ -33,7 +38,7 @@ namespace Oraclover
             string iconPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "icon.ico");
             if (File.Exists(iconPath)) Icon = new Icon(iconPath);
 
-            bool isConnected = TestConnection();
+            isConnected = TestConnection();
             UpdateConnectionStatus(isConnected);
             if (isConnected) LoadTables();
 
@@ -44,6 +49,115 @@ namespace Oraclover
             gridRows.CellValueChanged += GridRows_CellValueChanged;
             gridRows.CellFormatting += GridRows_CellFormatting;
             FormClosing += DatabaseBrowserForm_FormClosing;
+        }
+
+        private void InitializeDiagnosticsMenu()
+        {
+            MenuStrip menuStrip = new MenuStrip();
+            ToolStripMenuItem diagnosticsMenu = new ToolStripMenuItem("Diagnostics");
+            ToolStripMenuItem sqlWorksheetItem = new ToolStripMenuItem("SQL Worksheet...");
+            ToolStripMenuItem invalidObjectsItem = new ToolStripMenuItem("Invalid Objects");
+            ToolStripMenuItem databaseLocksItem = new ToolStripMenuItem("Blocking Sessions");
+            ToolStripMenuItem sessionsItem = new ToolStripMenuItem("Current User Sessions");
+            ToolStripButton themeButton = new ToolStripButton("Dark mode")
+            {
+                Alignment = ToolStripItemAlignment.Right,
+                CheckOnClick = true
+            };
+            themeToggleButton = themeButton;
+
+            sqlWorksheetItem.Click += (_, _) =>
+            {
+                SqlWorksheetForm worksheet = new SqlWorksheetForm(connectionString)
+                {
+                    Icon = Icon
+                };
+                openWorksheets.Add(worksheet);
+                worksheet.FormClosed += (_, _) => openWorksheets.Remove(worksheet);
+                ThemeManager.Apply(worksheet, isDarkMode);
+                worksheet.Show(this);
+            };
+            themeButton.Click += (_, _) => SetDarkMode(themeButton.Checked);
+            invalidObjectsItem.Click += (_, _) => ShowDiagnostic(
+                "Invalid Objects",
+                "SELECT o.OBJECT_NAME, o.OBJECT_TYPE, o.STATUS, " +
+                "e.LINE, e.POSITION, e.TEXT AS ERROR_TEXT " +
+                "FROM USER_OBJECTS o " +
+                "LEFT JOIN USER_ERRORS e ON e.NAME = o.OBJECT_NAME AND e.TYPE = o.OBJECT_TYPE " +
+                "WHERE o.STATUS = 'INVALID' " +
+                "ORDER BY o.OBJECT_TYPE, o.OBJECT_NAME, e.SEQUENCE");
+            databaseLocksItem.Click += (_, _) => ShowDiagnostic(
+                "Blocking Sessions",
+                "SELECT w.SID AS WAITING_SID, w.SERIAL# AS WAITING_SERIAL, " +
+                "w.USERNAME AS WAITING_USER, b.SID AS BLOCKING_SID, " +
+                "b.SERIAL# AS BLOCKING_SERIAL, b.USERNAME AS BLOCKING_USER, " +
+                "w.EVENT, w.SECONDS_IN_WAIT, w.SQL_ID " +
+                "FROM V$SESSION w " +
+                "LEFT JOIN V$SESSION b ON b.SID = w.BLOCKING_SESSION " +
+                "WHERE w.BLOCKING_SESSION IS NOT NULL " +
+                "ORDER BY w.SECONDS_IN_WAIT DESC");
+            sessionsItem.Click += (_, _) => ShowDiagnostic(
+                "Current User Sessions",
+                "SELECT SID, SERIAL#, USERNAME, STATUS, LOGON_TIME, MACHINE, " +
+                "PROGRAM, SQL_ID, EVENT " +
+                "FROM V$SESSION " +
+                "WHERE USERNAME = SYS_CONTEXT('USERENV', 'SESSION_USER') " +
+                "ORDER BY LOGON_TIME DESC");
+
+            diagnosticsMenu.DropDownItems.Add(sqlWorksheetItem);
+            diagnosticsMenu.DropDownItems.Add(new ToolStripSeparator());
+            diagnosticsMenu.DropDownItems.Add(invalidObjectsItem);
+            diagnosticsMenu.DropDownItems.Add(databaseLocksItem);
+            diagnosticsMenu.DropDownItems.Add(sessionsItem);
+            menuStrip.Items.Add(diagnosticsMenu);
+            menuStrip.Items.Add(themeButton);
+            menuStrip.Dock = DockStyle.Top;
+            menuStrip.Name = "menuDiagnostics";
+            MainMenuStrip = menuStrip;
+            Controls.Add(menuStrip);
+            Controls.SetChildIndex(menuStrip, 0);
+        }
+
+        private void ShowDiagnostic(string title, string query)
+        {
+            try
+            {
+                DataTable results = new DataTable();
+                using (OracleConnection connection = new OracleConnection(connectionString))
+                {
+                    connection.Open();
+                    using OracleCommand command = new OracleCommand(query, connection);
+                    using OracleDataReader reader = command.ExecuteReader();
+                    results.Load(reader);
+                }
+
+                using Form resultsWindow = new Form
+                {
+                    Text = title,
+                    StartPosition = FormStartPosition.CenterParent,
+                    Size = new Size(1100, 650),
+                    MinimumSize = new Size(700, 400),
+                    Icon = Icon
+                };
+                DataGridView resultsGrid = new DataGridView
+                {
+                    AllowUserToAddRows = false,
+                    AllowUserToDeleteRows = false,
+                    AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.DisplayedCells,
+                    Dock = DockStyle.Fill,
+                    ReadOnly = true,
+                    SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                    DataSource = results
+                };
+                resultsWindow.Controls.Add(resultsGrid);
+                ThemeManager.Apply(resultsWindow, isDarkMode);
+                resultsWindow.ShowDialog(this);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Unable to load {title}: {ex.Message}", title,
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         private bool TestConnection()
@@ -63,8 +177,26 @@ namespace Oraclover
         private void UpdateConnectionStatus(bool isConnected)
         {
             lblStatus.BackColor = isConnected ? System.Drawing.Color.Green : System.Drawing.Color.Red;
-            lblStatus.ForeColor = System.Drawing.Color.Black;
+            lblStatus.ForeColor = isDarkMode
+                ? System.Drawing.Color.White
+                : System.Drawing.Color.Black;
             lblStatus.Text = isConnected ? "Connected" : "Disconnected";
+        }
+
+        private void SetDarkMode(bool enabled)
+        {
+            isDarkMode = enabled;
+            if (themeToggleButton != null)
+            {
+                themeToggleButton.Text = enabled ? "Light mode" : "Dark mode";
+            }
+
+            ThemeManager.Apply(this, enabled);
+            UpdateConnectionStatus(isConnected);
+            foreach (SqlWorksheetForm worksheet in openWorksheets)
+            {
+                ThemeManager.Apply(worksheet, enabled);
+            }
         }
 
         private void LoadTables()
@@ -495,7 +627,9 @@ namespace Oraclover
         {
             if ((e.Value == null || e.Value == DBNull.Value) && e.CellStyle != null)
             {
-                e.CellStyle.ForeColor = SystemColors.GrayText;
+                e.CellStyle.ForeColor = isDarkMode
+                    ? Color.FromArgb(130, 130, 130)
+                    : SystemColors.GrayText;
             }
         }
 

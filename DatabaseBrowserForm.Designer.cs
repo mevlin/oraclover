@@ -79,7 +79,7 @@ namespace Oraclover
             lblStatus.BackColor = System.Drawing.Color.Green;
             lblStatus.Font = new System.Drawing.Font("Arial", 10F, System.Drawing.FontStyle.Bold);
             lblStatus.ForeColor = System.Drawing.Color.Black;
-            lblStatus.Location = new System.Drawing.Point(10, 10);
+            lblStatus.Location = new System.Drawing.Point(10, 34);
             lblStatus.Name = "lblStatus";
             lblStatus.Size = new System.Drawing.Size(150, 30);
             lblStatus.TabIndex = 0;
@@ -87,7 +87,7 @@ namespace Oraclover
             lblStatus.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
 
             txtSearch.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left;
-            txtSearch.Location = new System.Drawing.Point(10, 48);
+            txtSearch.Location = new System.Drawing.Point(10, 70);
             txtSearch.Name = "txtSearch";
             txtSearch.PlaceholderText = "Search tables...";
             txtSearch.Size = new System.Drawing.Size(250, 23);
@@ -98,12 +98,12 @@ namespace Oraclover
                 | System.Windows.Forms.AnchorStyles.Bottom
                 | System.Windows.Forms.AnchorStyles.Left
                 | System.Windows.Forms.AnchorStyles.Right;
-            splitBrowser.Location = new System.Drawing.Point(10, 82);
+            splitBrowser.Location = new System.Drawing.Point(10, 104);
             splitBrowser.Name = "splitBrowser";
             splitBrowser.Panel1.Controls.Add(lstTables);
             splitBrowser.Panel1MinSize = 160;
             splitBrowser.Panel2.Controls.Add(tabTableView);
-            splitBrowser.Size = new System.Drawing.Size(1160, 660);
+            splitBrowser.Size = new System.Drawing.Size(1160, 638);
             splitBrowser.SplitterDistance = 250;
             splitBrowser.TabIndex = 2;
 
@@ -234,11 +234,11 @@ namespace Oraclover
 
             AutoScaleDimensions = new System.Drawing.SizeF(7F, 15F);
             AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            ClientSize = new System.Drawing.Size(1180, 752);
+            ClientSize = new System.Drawing.Size(1180, 776);
             Controls.Add(splitBrowser);
             Controls.Add(txtSearch);
             Controls.Add(lblStatus);
-            MinimumSize = new System.Drawing.Size(800, 500);
+            MinimumSize = new System.Drawing.Size(800, 530);
             Name = "DatabaseBrowserForm";
             StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
             Text = "Oraclover";
