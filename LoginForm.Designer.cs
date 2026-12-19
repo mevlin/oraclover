@@ -55,6 +55,7 @@ namespace Oraclover
             txtUsername.Location = new System.Drawing.Point(125, 25);
             txtUsername.Name = "txtUsername";
             txtUsername.Size = new System.Drawing.Size(180, 25);
+            txtUsername.TabIndex = 0;
 
             // lblPassword
             lblPassword.AutoSize = true;
@@ -67,6 +68,7 @@ namespace Oraclover
             txtPassword.Location = new System.Drawing.Point(125, 55);
             txtPassword.Name = "txtPassword";
             txtPassword.Size = new System.Drawing.Size(180, 25);
+            txtPassword.TabIndex = 1;
 
             // lblTns
             lblTns.AutoSize = true;
@@ -79,6 +81,7 @@ namespace Oraclover
             txtAddress.Location = new System.Drawing.Point(125, 85);
             txtAddress.Name = "txtAddress";
             txtAddress.Size = new System.Drawing.Size(180, 25);
+            txtAddress.TabIndex = 2;
             txtAddress.Text = "localhost";
 
             lblPort.AutoSize = true;
@@ -91,7 +94,8 @@ namespace Oraclover
             txtPort.Location = new System.Drawing.Point(125, 115);
             txtPort.Name = "txtPort";
             txtPort.Size = new System.Drawing.Size(180, 25);
-            txtPort.Text = "2484";
+            txtPort.TabIndex = 3;
+            txtPort.Text = "1521";
 
             lblService.AutoSize = true;
             lblService.Location = new System.Drawing.Point(25, 150);
@@ -103,6 +107,7 @@ namespace Oraclover
             txtService.Location = new System.Drawing.Point(125, 145);
             txtService.Name = "txtService";
             txtService.Size = new System.Drawing.Size(180, 25);
+            txtService.TabIndex = 4;
             txtService.Text = "ORCL";
 
             chkRequireTcps.AutoSize = true;

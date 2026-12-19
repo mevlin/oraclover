@@ -26,6 +26,7 @@ namespace Oraclover
         private System.Windows.Forms.Button btnEnableEditing = null!;
         private System.Windows.Forms.TabControl tabTableView = null!;
         private System.Windows.Forms.TabPage tabData = null!;
+        private System.Windows.Forms.TabPage tabColumns = null!;
         private System.Windows.Forms.TabPage tabConstraints = null!;
         private System.Windows.Forms.TabPage tabTriggers = null!;
         private System.Windows.Forms.TabPage tabIndexes = null!;
@@ -34,6 +35,7 @@ namespace Oraclover
         private System.Windows.Forms.DataGridView gridTriggers = null!;
         private System.Windows.Forms.DataGridView gridIndexes = null!;
         private System.Windows.Forms.DataGridView gridTableDetails = null!;
+        private System.Windows.Forms.DataGridView gridColumns = null!;
 
         protected override void Dispose(bool disposing)
         {
@@ -68,6 +70,7 @@ namespace Oraclover
             btnEnableEditing = new System.Windows.Forms.Button();
             tabTableView = new System.Windows.Forms.TabControl();
             tabData = new System.Windows.Forms.TabPage();
+            tabColumns = new System.Windows.Forms.TabPage();
             tabConstraints = new System.Windows.Forms.TabPage();
             tabTriggers = new System.Windows.Forms.TabPage();
             tabIndexes = new System.Windows.Forms.TabPage();
@@ -76,6 +79,7 @@ namespace Oraclover
             gridTriggers = new System.Windows.Forms.DataGridView();
             gridIndexes = new System.Windows.Forms.DataGridView();
             gridTableDetails = new System.Windows.Forms.DataGridView();
+            gridColumns = new System.Windows.Forms.DataGridView();
             ((System.ComponentModel.ISupportInitialize)splitBrowser).BeginInit();
             splitBrowser.Panel1.SuspendLayout();
             splitBrowser.Panel2.SuspendLayout();
@@ -85,8 +89,10 @@ namespace Oraclover
             ((System.ComponentModel.ISupportInitialize)gridTriggers).BeginInit();
             ((System.ComponentModel.ISupportInitialize)gridIndexes).BeginInit();
             ((System.ComponentModel.ISupportInitialize)gridTableDetails).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)gridColumns).BeginInit();
             tabTableView.SuspendLayout();
             tabData.SuspendLayout();
+            tabColumns.SuspendLayout();
             tabConstraints.SuspendLayout();
             tabTriggers.SuspendLayout();
             tabIndexes.SuspendLayout();
@@ -239,7 +245,7 @@ namespace Oraclover
             tabConstraints.Name = "tabConstraints";
             tabConstraints.Padding = new System.Windows.Forms.Padding(3);
             tabConstraints.Size = new System.Drawing.Size(898, 603);
-            tabConstraints.TabIndex = 1;
+            tabConstraints.TabIndex = 2;
             tabConstraints.Text = "Constraints";
             tabConstraints.UseVisualStyleBackColor = true;
 
@@ -248,7 +254,7 @@ namespace Oraclover
             tabTriggers.Name = "tabTriggers";
             tabTriggers.Padding = new System.Windows.Forms.Padding(3);
             tabTriggers.Size = new System.Drawing.Size(898, 603);
-            tabTriggers.TabIndex = 2;
+            tabTriggers.TabIndex = 3;
             tabTriggers.Text = "Triggers";
             tabTriggers.UseVisualStyleBackColor = true;
 
@@ -257,7 +263,7 @@ namespace Oraclover
             tabIndexes.Name = "tabIndexes";
             tabIndexes.Padding = new System.Windows.Forms.Padding(3);
             tabIndexes.Size = new System.Drawing.Size(898, 603);
-            tabIndexes.TabIndex = 3;
+            tabIndexes.TabIndex = 4;
             tabIndexes.Text = "Indexes";
             tabIndexes.UseVisualStyleBackColor = true;
 
@@ -266,11 +272,21 @@ namespace Oraclover
             tabDetails.Name = "tabDetails";
             tabDetails.Padding = new System.Windows.Forms.Padding(3);
             tabDetails.Size = new System.Drawing.Size(898, 603);
-            tabDetails.TabIndex = 4;
+            tabDetails.TabIndex = 5;
             tabDetails.Text = "Details";
             tabDetails.UseVisualStyleBackColor = true;
 
+            tabColumns.Controls.Add(gridColumns);
+            tabColumns.Location = new System.Drawing.Point(4, 24);
+            tabColumns.Name = "tabColumns";
+            tabColumns.Padding = new System.Windows.Forms.Padding(3);
+            tabColumns.Size = new System.Drawing.Size(898, 603);
+            tabColumns.TabIndex = 1;
+            tabColumns.Text = "Columns";
+            tabColumns.UseVisualStyleBackColor = true;
+
             tabTableView.Controls.Add(tabData);
+            tabTableView.Controls.Add(tabColumns);
             tabTableView.Controls.Add(tabConstraints);
             tabTableView.Controls.Add(tabTriggers);
             tabTableView.Controls.Add(tabIndexes);
@@ -284,6 +300,7 @@ namespace Oraclover
             tabTableView.TabIndex = 0;
 
             ConfigureMetadataGrid(gridConstraints, "gridConstraints");
+            ConfigureMetadataGrid(gridColumns, "gridColumns");
             ConfigureMetadataGrid(gridTriggers, "gridTriggers");
             ConfigureMetadataGrid(gridIndexes, "gridIndexes");
             ConfigureMetadataGrid(gridTableDetails, "gridTableDetails");
@@ -350,8 +367,10 @@ namespace Oraclover
             ((System.ComponentModel.ISupportInitialize)gridTriggers).EndInit();
             ((System.ComponentModel.ISupportInitialize)gridIndexes).EndInit();
             ((System.ComponentModel.ISupportInitialize)gridTableDetails).EndInit();
+            ((System.ComponentModel.ISupportInitialize)gridColumns).EndInit();
             tabTableView.ResumeLayout(false);
             tabData.ResumeLayout(false);
+            tabColumns.ResumeLayout(false);
             tabConstraints.ResumeLayout(false);
             tabTriggers.ResumeLayout(false);
             tabIndexes.ResumeLayout(false);

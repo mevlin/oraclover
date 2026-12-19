@@ -18,6 +18,8 @@ namespace Oraclover
         private readonly string connectionString;
         private readonly List<string> allTables = new List<string>();
         private readonly List<SqlWorksheetForm> openWorksheets = new List<SqlWorksheetForm>();
+        private readonly List<DatabaseObjectsForm> openObjectBrowsers =
+            new List<DatabaseObjectsForm>();
         private ToolStripButton? themeToggleButton;
         private DataTable? currentTable;
         private string? currentTableName;
@@ -99,6 +101,9 @@ namespace Oraclover
             ToolStripMenuItem invalidObjectsItem = new ToolStripMenuItem("Invalid Objects");
             ToolStripMenuItem databaseLocksItem = new ToolStripMenuItem("Blocking Sessions");
             ToolStripMenuItem sessionsItem = new ToolStripMenuItem("Current User Sessions");
+            ToolStripMenuItem objectsMenu = new ToolStripMenuItem("Objects");
+            ToolStripMenuItem browseObjectsItem =
+                new ToolStripMenuItem("Browse User Objects (read-only)...");
             ToolStripMenuItem windowMenu = new ToolStripMenuItem("Window");
             ToolStripMenuItem newBrowserWindowItem =
                 new ToolStripMenuItem("New Browser Window");
@@ -126,6 +131,15 @@ namespace Oraclover
                 DatabaseBrowserForm window =
                     new DatabaseBrowserForm(connectionString, isDarkMode);
                 window.Show(this);
+            };
+            browseObjectsItem.Click += (_, _) =>
+            {
+                DatabaseObjectsForm browser =
+                    new DatabaseObjectsForm(connectionString, isDarkMode, Icon);
+                openObjectBrowsers.Add(browser);
+                browser.FormClosed += (_, _) => openObjectBrowsers.Remove(browser);
+                ThemeManager.Apply(browser, isDarkMode);
+                browser.Show(this);
             };
             invalidObjectsItem.Click += (_, _) => ShowDiagnostic(
                 "Invalid Objects",
@@ -158,8 +172,10 @@ namespace Oraclover
             diagnosticsMenu.DropDownItems.Add(invalidObjectsItem);
             diagnosticsMenu.DropDownItems.Add(databaseLocksItem);
             diagnosticsMenu.DropDownItems.Add(sessionsItem);
+            objectsMenu.DropDownItems.Add(browseObjectsItem);
             windowMenu.DropDownItems.Add(newBrowserWindowItem);
             menuStrip.Items.Add(windowMenu);
+            menuStrip.Items.Add(objectsMenu);
             menuStrip.Items.Add(diagnosticsMenu);
             menuStrip.Items.Add(themeButton);
             menuStrip.Dock = DockStyle.Top;
@@ -250,6 +266,10 @@ namespace Oraclover
             foreach (SqlWorksheetForm worksheet in openWorksheets)
             {
                 ThemeManager.Apply(worksheet, enabled);
+            }
+            foreach (DatabaseObjectsForm browser in openObjectBrowsers)
+            {
+                ThemeManager.Apply(browser, enabled);
             }
         }
 
@@ -393,6 +413,7 @@ namespace Oraclover
                     DataTable triggers;
                     DataTable indexes;
                     DataTable details;
+                    DataTable columns;
                     List<string> primaryKeyColumns;
                     List<string> foreignKeyColumns;
                     string? rowIdColumnName = null;
@@ -458,6 +479,24 @@ namespace Oraclover
                             "FROM USER_TABLES t " +
                             "LEFT JOIN USER_TAB_COMMENTS c ON c.TABLE_NAME = t.TABLE_NAME " +
                             "WHERE t.TABLE_NAME = :tableName");
+                        columns = LoadMetadataTable(connection, tableName,
+                            "SELECT c.COLUMN_ID, c.COLUMN_NAME, c.DATA_TYPE, c.DATA_LENGTH, " +
+                            "c.DATA_PRECISION, c.DATA_SCALE, c.CHAR_LENGTH, c.CHAR_USED, " +
+                            "c.NULLABLE, c.DATA_DEFAULT, " +
+                            "CASE WHEN EXISTS (SELECT 1 FROM USER_CONSTRAINTS k " +
+                            "JOIN USER_CONS_COLUMNS kc ON kc.CONSTRAINT_NAME = k.CONSTRAINT_NAME " +
+                            "WHERE k.TABLE_NAME = c.TABLE_NAME AND kc.TABLE_NAME = c.TABLE_NAME " +
+                            "AND kc.COLUMN_NAME = c.COLUMN_NAME AND k.CONSTRAINT_TYPE = 'P') " +
+                            "THEN 'YES' ELSE 'NO' END AS PRIMARY_KEY, " +
+                            "CASE WHEN EXISTS (SELECT 1 FROM USER_CONSTRAINTS k " +
+                            "JOIN USER_CONS_COLUMNS kc ON kc.CONSTRAINT_NAME = k.CONSTRAINT_NAME " +
+                            "WHERE k.TABLE_NAME = c.TABLE_NAME AND kc.TABLE_NAME = c.TABLE_NAME " +
+                            "AND kc.COLUMN_NAME = c.COLUMN_NAME AND k.CONSTRAINT_TYPE = 'R') " +
+                            "THEN 'YES' ELSE 'NO' END AS FOREIGN_KEY, cc.COMMENTS " +
+                            "FROM USER_TAB_COLUMNS c " +
+                            "LEFT JOIN USER_COL_COMMENTS cc ON cc.TABLE_NAME = c.TABLE_NAME " +
+                            "AND cc.COLUMN_NAME = c.COLUMN_NAME " +
+                            "WHERE c.TABLE_NAME = :tableName ORDER BY c.COLUMN_ID");
                     }
 
                     return (
@@ -466,6 +505,7 @@ namespace Oraclover
                         Triggers: triggers,
                         Indexes: indexes,
                         Details: details,
+                        Columns: columns,
                         PrimaryKeyColumns: primaryKeyColumns,
                         ForeignKeyColumns: foreignKeyColumns,
                         RowIdColumnName: rowIdColumnName);
@@ -486,6 +526,7 @@ namespace Oraclover
                 gridTriggers.DataSource = loaded.Triggers;
                 gridIndexes.DataSource = loaded.Indexes;
                 gridTableDetails.DataSource = loaded.Details;
+                gridColumns.DataSource = loaded.Columns;
             }
             catch (Exception ex)
             {
