@@ -10,10 +10,11 @@
     <AssemblyName>Oraclover</AssemblyName>
     <RootNamespace>Oraclover</RootNamespace>
     <ApplicationIcon>icon.ico</ApplicationIcon>
-    <Version>26.8.0</Version>
+    <Version>$([System.DateTime]::Now.ToString('yy.MM.dd'))</Version>
   </PropertyGroup>
 
   <ItemGroup>
+    <None Update="icon.ico" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Oracle.ManagedDataAccess.Core" Version="23.4.0" />
     <PackageReference Include="System.Formats.Asn1" Version="8.0.2" />
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="8.0.2" />
@@ -21,7 +22,7 @@
 
   <Target Name="CopyDatedExe" AfterTargets="Publish">
     <PropertyGroup>
-      <ReleaseDate>$([System.DateTime]::Now.ToString('yy.MM.dd'))</ReleaseDate>
+      <ReleaseDate>$(Version)</ReleaseDate>
     </PropertyGroup>
     <MakeDir Directories="$(MSBuildProjectDirectory)\releases" />
     <Copy SourceFiles="$(PublishDir)Oraclover.exe" DestinationFiles="$(MSBuildProjectDirectory)\releases\Oraclover_$(ReleaseDate).exe" />

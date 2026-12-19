@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Drawing;
 using System.IO;
 using System.Reflection;
 using System.Windows.Forms;
@@ -38,6 +39,7 @@ namespace Oraclover
             btnCommit.Click += BtnCommit_Click;
             btnRollback.Click += BtnRollback_Click;
             gridRows.CellValueChanged += GridRows_CellValueChanged;
+            gridRows.CellFormatting += GridRows_CellFormatting;
             FormClosing += DatabaseBrowserForm_FormClosing;
         }
 
@@ -119,7 +121,12 @@ namespace Oraclover
             try
             {
                 DataTable table = new DataTable();
+                DataTable constraints;
+                DataTable triggers;
+                DataTable indexes;
+                DataTable details;
                 List<string> primaryKeyColumns;
+                List<string> foreignKeyColumns;
 
                 using (OracleConnection connection = new OracleConnection(connectionString))
                 {
@@ -131,17 +138,52 @@ namespace Oraclover
                     adapter.Fill(table);
 
                     primaryKeyColumns = LoadPrimaryKeyColumns(connection, tableName);
+                    foreignKeyColumns = LoadForeignKeyColumns(connection, tableName);
+                    constraints = LoadMetadataTable(connection, tableName,
+                        "SELECT c.CONSTRAINT_NAME, " +
+                        "CASE c.CONSTRAINT_TYPE WHEN 'P' THEN 'PRIMARY KEY' " +
+                        "WHEN 'U' THEN 'UNIQUE' WHEN 'R' THEN 'FOREIGN KEY' " +
+                        "WHEN 'C' THEN 'CHECK' ELSE c.CONSTRAINT_TYPE END AS CONSTRAINT_TYPE, " +
+                        "c.STATUS, c.VALIDATED, cc.COLUMN_NAME, cc.POSITION, " +
+                        "r.OWNER AS REFERENCED_OWNER, r.TABLE_NAME AS REFERENCED_TABLE " +
+                        "FROM USER_CONSTRAINTS c " +
+                        "LEFT JOIN USER_CONS_COLUMNS cc ON cc.CONSTRAINT_NAME = c.CONSTRAINT_NAME " +
+                        "AND cc.TABLE_NAME = c.TABLE_NAME " +
+                        "LEFT JOIN ALL_CONSTRAINTS r ON r.OWNER = c.R_OWNER " +
+                        "AND r.CONSTRAINT_NAME = c.R_CONSTRAINT_NAME " +
+                        "WHERE c.TABLE_NAME = :tableName " +
+                        "ORDER BY c.CONSTRAINT_NAME, cc.POSITION");
+                    triggers = LoadMetadataTable(connection, tableName,
+                        "SELECT TRIGGER_NAME, TRIGGER_TYPE, TRIGGERING_EVENT, STATUS, " +
+                        "WHEN_CLAUSE, DESCRIPTION " +
+                        "FROM USER_TRIGGERS WHERE TABLE_NAME = :tableName " +
+                        "ORDER BY TRIGGER_NAME");
+                    indexes = LoadMetadataTable(connection, tableName,
+                        "SELECT i.INDEX_NAME, i.UNIQUENESS, i.STATUS, i.INDEX_TYPE, " +
+                        "i.TABLESPACE_NAME, c.COLUMN_NAME, c.COLUMN_POSITION, c.DESCEND " +
+                        "FROM USER_INDEXES i " +
+                        "LEFT JOIN USER_IND_COLUMNS c ON c.INDEX_NAME = i.INDEX_NAME " +
+                        "AND c.TABLE_NAME = i.TABLE_NAME " +
+                        "WHERE i.TABLE_NAME = :tableName " +
+                        "ORDER BY i.INDEX_NAME, c.COLUMN_POSITION");
+                    details = LoadMetadataTable(connection, tableName,
+                        "SELECT t.TABLE_NAME, t.TABLESPACE_NAME, t.NUM_ROWS, t.BLOCKS, " +
+                        "t.AVG_ROW_LEN, t.LAST_ANALYZED, t.PARTITIONED, t.TEMPORARY, " +
+                        "t.IOT_TYPE, c.COMMENTS " +
+                        "FROM USER_TABLES t " +
+                        "LEFT JOIN USER_TAB_COMMENTS c ON c.TABLE_NAME = t.TABLE_NAME " +
+                        "WHERE t.TABLE_NAME = :tableName");
                 }
 
                 currentTable = table;
                 currentTableName = tableName;
                 currentPrimaryKeyColumns = primaryKeyColumns;
                 gridRows.DataSource = table;
-
-                foreach (DataGridViewColumn column in gridRows.Columns)
-                {
-                    column.ReadOnly = currentPrimaryKeyColumns.Contains(column.Name);
-                }
+                ApplyColumnStyles(primaryKeyColumns, foreignKeyColumns);
+                gridConstraints.DataSource = constraints;
+                gridTriggers.DataSource = triggers;
+                gridIndexes.DataSource = indexes;
+                gridTableDetails.DataSource = details;
 
                 bool canEdit = currentPrimaryKeyColumns.Count > 0;
                 gridRows.ReadOnly = !canEdit;
@@ -188,6 +230,66 @@ namespace Oraclover
             }
 
             return columns;
+        }
+
+        private static List<string> LoadForeignKeyColumns(OracleConnection connection, string tableName)
+        {
+            List<string> columns = new List<string>();
+            using OracleCommand command = new OracleCommand(
+                "SELECT cc.COLUMN_NAME " +
+                "FROM USER_CONSTRAINTS c " +
+                "JOIN USER_CONS_COLUMNS cc ON cc.CONSTRAINT_NAME = c.CONSTRAINT_NAME " +
+                "WHERE c.TABLE_NAME = :tableName AND c.CONSTRAINT_TYPE = 'R'",
+                connection);
+            command.BindByName = true;
+            command.Parameters.Add("tableName", OracleDbType.Varchar2).Value = tableName;
+
+            using OracleDataReader reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                columns.Add(reader.GetString(0));
+            }
+
+            return columns;
+        }
+
+        private static DataTable LoadMetadataTable(
+            OracleConnection connection,
+            string tableName,
+            string query)
+        {
+            DataTable table = new DataTable();
+            using OracleCommand command = new OracleCommand(query, connection);
+            command.BindByName = true;
+            command.Parameters.Add("tableName", OracleDbType.Varchar2).Value = tableName;
+            using OracleDataAdapter adapter = new OracleDataAdapter(command);
+            adapter.Fill(table);
+            return table;
+        }
+
+        private void ApplyColumnStyles(
+            IReadOnlyCollection<string> primaryKeyColumns,
+            IReadOnlyCollection<string> foreignKeyColumns)
+        {
+            HashSet<string> primaryKeys = new HashSet<string>(
+                primaryKeyColumns, StringComparer.OrdinalIgnoreCase);
+            HashSet<string> foreignKeys = new HashSet<string>(
+                foreignKeyColumns, StringComparer.OrdinalIgnoreCase);
+
+            foreach (DataGridViewColumn column in gridRows.Columns)
+            {
+                bool isPrimaryKey = primaryKeys.Contains(column.Name);
+                bool isForeignKey = foreignKeys.Contains(column.Name);
+                column.ReadOnly = isPrimaryKey;
+
+                FontStyle style = FontStyle.Regular;
+                if (isPrimaryKey) style |= FontStyle.Bold;
+                if (isPrimaryKey || isForeignKey) style |= FontStyle.Italic;
+                if (style != FontStyle.Regular)
+                {
+                    column.DefaultCellStyle.Font = new Font(gridRows.Font, style);
+                }
+            }
         }
 
         private void BtnCommit_Click(object? sender, EventArgs e)
@@ -324,6 +426,14 @@ namespace Oraclover
         private void GridRows_CellValueChanged(object? sender, DataGridViewCellEventArgs e)
         {
             UpdateActionButtons();
+        }
+
+        private void GridRows_CellFormatting(object? sender, DataGridViewCellFormattingEventArgs e)
+        {
+            if ((e.Value == null || e.Value == DBNull.Value) && e.CellStyle != null)
+            {
+                e.CellStyle.ForeColor = SystemColors.GrayText;
+            }
         }
 
         private bool HasStagedChanges()

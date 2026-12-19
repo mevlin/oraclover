@@ -14,6 +14,16 @@ namespace Oraclover
         private System.Windows.Forms.FlowLayoutPanel actionPanel = null!;
         private System.Windows.Forms.Button btnCommit = null!;
         private System.Windows.Forms.Button btnRollback = null!;
+        private System.Windows.Forms.TabControl tabTableView = null!;
+        private System.Windows.Forms.TabPage tabData = null!;
+        private System.Windows.Forms.TabPage tabConstraints = null!;
+        private System.Windows.Forms.TabPage tabTriggers = null!;
+        private System.Windows.Forms.TabPage tabIndexes = null!;
+        private System.Windows.Forms.TabPage tabDetails = null!;
+        private System.Windows.Forms.DataGridView gridConstraints = null!;
+        private System.Windows.Forms.DataGridView gridTriggers = null!;
+        private System.Windows.Forms.DataGridView gridIndexes = null!;
+        private System.Windows.Forms.DataGridView gridTableDetails = null!;
 
         protected override void Dispose(bool disposing)
         {
@@ -36,11 +46,31 @@ namespace Oraclover
             actionPanel = new System.Windows.Forms.FlowLayoutPanel();
             btnCommit = new System.Windows.Forms.Button();
             btnRollback = new System.Windows.Forms.Button();
+            tabTableView = new System.Windows.Forms.TabControl();
+            tabData = new System.Windows.Forms.TabPage();
+            tabConstraints = new System.Windows.Forms.TabPage();
+            tabTriggers = new System.Windows.Forms.TabPage();
+            tabIndexes = new System.Windows.Forms.TabPage();
+            tabDetails = new System.Windows.Forms.TabPage();
+            gridConstraints = new System.Windows.Forms.DataGridView();
+            gridTriggers = new System.Windows.Forms.DataGridView();
+            gridIndexes = new System.Windows.Forms.DataGridView();
+            gridTableDetails = new System.Windows.Forms.DataGridView();
             ((System.ComponentModel.ISupportInitialize)splitBrowser).BeginInit();
             splitBrowser.Panel1.SuspendLayout();
             splitBrowser.Panel2.SuspendLayout();
             splitBrowser.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)gridRows).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)gridConstraints).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)gridTriggers).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)gridIndexes).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)gridTableDetails).BeginInit();
+            tabTableView.SuspendLayout();
+            tabData.SuspendLayout();
+            tabConstraints.SuspendLayout();
+            tabTriggers.SuspendLayout();
+            tabIndexes.SuspendLayout();
+            tabDetails.SuspendLayout();
             actionPanel.SuspendLayout();
             SuspendLayout();
 
@@ -70,9 +100,7 @@ namespace Oraclover
             splitBrowser.Name = "splitBrowser";
             splitBrowser.Panel1.Controls.Add(lstTables);
             splitBrowser.Panel1MinSize = 160;
-            splitBrowser.Panel2.Controls.Add(gridRows);
-            splitBrowser.Panel2.Controls.Add(actionPanel);
-            splitBrowser.Panel2.Controls.Add(lblTableInfo);
+            splitBrowser.Panel2.Controls.Add(tabTableView);
             splitBrowser.Size = new System.Drawing.Size(1160, 660);
             splitBrowser.SplitterDistance = 250;
             splitBrowser.TabIndex = 2;
@@ -85,8 +113,12 @@ namespace Oraclover
 
             gridRows.AllowUserToAddRows = false;
             gridRows.AllowUserToDeleteRows = false;
+            gridRows.AlternatingRowsDefaultCellStyle.BackColor = System.Drawing.Color.FromArgb(245, 245, 245);
             gridRows.AutoSizeColumnsMode = System.Windows.Forms.DataGridViewAutoSizeColumnsMode.DisplayedCells;
             gridRows.CellBorderStyle = System.Windows.Forms.DataGridViewCellBorderStyle.Single;
+            gridRows.ColumnHeadersDefaultCellStyle.Font =
+                new System.Drawing.Font(gridRows.Font, System.Drawing.FontStyle.Bold);
+            gridRows.DefaultCellStyle.NullValue = "NULL";
             gridRows.Dock = System.Windows.Forms.DockStyle.Fill;
             gridRows.EditMode = System.Windows.Forms.DataGridViewEditMode.EditOnEnter;
             gridRows.MultiSelect = false;
@@ -94,6 +126,69 @@ namespace Oraclover
             gridRows.RowHeadersWidth = 24;
             gridRows.SelectionMode = System.Windows.Forms.DataGridViewSelectionMode.CellSelect;
             gridRows.TabIndex = 0;
+
+            tabData.Controls.Add(gridRows);
+            tabData.Controls.Add(actionPanel);
+            tabData.Controls.Add(lblTableInfo);
+            tabData.Location = new System.Drawing.Point(4, 24);
+            tabData.Name = "tabData";
+            tabData.Padding = new System.Windows.Forms.Padding(3);
+            tabData.Size = new System.Drawing.Size(898, 603);
+            tabData.TabIndex = 0;
+            tabData.Text = "Data";
+            tabData.UseVisualStyleBackColor = true;
+
+            tabConstraints.Controls.Add(gridConstraints);
+            tabConstraints.Location = new System.Drawing.Point(4, 24);
+            tabConstraints.Name = "tabConstraints";
+            tabConstraints.Padding = new System.Windows.Forms.Padding(3);
+            tabConstraints.Size = new System.Drawing.Size(898, 603);
+            tabConstraints.TabIndex = 1;
+            tabConstraints.Text = "Constraints";
+            tabConstraints.UseVisualStyleBackColor = true;
+
+            tabTriggers.Controls.Add(gridTriggers);
+            tabTriggers.Location = new System.Drawing.Point(4, 24);
+            tabTriggers.Name = "tabTriggers";
+            tabTriggers.Padding = new System.Windows.Forms.Padding(3);
+            tabTriggers.Size = new System.Drawing.Size(898, 603);
+            tabTriggers.TabIndex = 2;
+            tabTriggers.Text = "Triggers";
+            tabTriggers.UseVisualStyleBackColor = true;
+
+            tabIndexes.Controls.Add(gridIndexes);
+            tabIndexes.Location = new System.Drawing.Point(4, 24);
+            tabIndexes.Name = "tabIndexes";
+            tabIndexes.Padding = new System.Windows.Forms.Padding(3);
+            tabIndexes.Size = new System.Drawing.Size(898, 603);
+            tabIndexes.TabIndex = 3;
+            tabIndexes.Text = "Indexes";
+            tabIndexes.UseVisualStyleBackColor = true;
+
+            tabDetails.Controls.Add(gridTableDetails);
+            tabDetails.Location = new System.Drawing.Point(4, 24);
+            tabDetails.Name = "tabDetails";
+            tabDetails.Padding = new System.Windows.Forms.Padding(3);
+            tabDetails.Size = new System.Drawing.Size(898, 603);
+            tabDetails.TabIndex = 4;
+            tabDetails.Text = "Details";
+            tabDetails.UseVisualStyleBackColor = true;
+
+            tabTableView.Controls.Add(tabData);
+            tabTableView.Controls.Add(tabConstraints);
+            tabTableView.Controls.Add(tabTriggers);
+            tabTableView.Controls.Add(tabIndexes);
+            tabTableView.Controls.Add(tabDetails);
+            tabTableView.Dock = System.Windows.Forms.DockStyle.Fill;
+            tabTableView.Location = new System.Drawing.Point(0, 0);
+            tabTableView.Name = "tabTableView";
+            tabTableView.SelectedIndex = 0;
+            tabTableView.TabIndex = 0;
+
+            ConfigureMetadataGrid(gridConstraints, "gridConstraints");
+            ConfigureMetadataGrid(gridTriggers, "gridTriggers");
+            ConfigureMetadataGrid(gridIndexes, "gridIndexes");
+            ConfigureMetadataGrid(gridTableDetails, "gridTableDetails");
 
             lblTableInfo.Dock = System.Windows.Forms.DockStyle.Top;
             lblTableInfo.Name = "lblTableInfo";
@@ -142,9 +237,33 @@ namespace Oraclover
             ((System.ComponentModel.ISupportInitialize)splitBrowser).EndInit();
             splitBrowser.ResumeLayout(false);
             ((System.ComponentModel.ISupportInitialize)gridRows).EndInit();
+            ((System.ComponentModel.ISupportInitialize)gridConstraints).EndInit();
+            ((System.ComponentModel.ISupportInitialize)gridTriggers).EndInit();
+            ((System.ComponentModel.ISupportInitialize)gridIndexes).EndInit();
+            ((System.ComponentModel.ISupportInitialize)gridTableDetails).EndInit();
+            tabTableView.ResumeLayout(false);
+            tabData.ResumeLayout(false);
+            tabConstraints.ResumeLayout(false);
+            tabTriggers.ResumeLayout(false);
+            tabIndexes.ResumeLayout(false);
+            tabDetails.ResumeLayout(false);
             actionPanel.ResumeLayout(false);
             ResumeLayout(false);
             PerformLayout();
+        }
+
+        private static void ConfigureMetadataGrid(
+            System.Windows.Forms.DataGridView grid,
+            string name)
+        {
+            grid.AllowUserToAddRows = false;
+            grid.AllowUserToDeleteRows = false;
+            grid.AutoSizeColumnsMode =
+                System.Windows.Forms.DataGridViewAutoSizeColumnsMode.DisplayedCells;
+            grid.Dock = System.Windows.Forms.DockStyle.Fill;
+            grid.Name = name;
+            grid.ReadOnly = true;
+            grid.SelectionMode = System.Windows.Forms.DataGridViewSelectionMode.FullRowSelect;
         }
 
         private void TxtSearch_TextChanged(object? sender, System.EventArgs e)
