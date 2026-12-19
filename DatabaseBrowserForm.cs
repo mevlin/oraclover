@@ -16,6 +16,8 @@ namespace Oraclover
         private DataTable? currentTable;
         private string? currentTableName;
         private List<string> currentPrimaryKeyColumns = new List<string>();
+        private string? currentRowIdColumnName;
+        private bool editingWithoutPrimaryKey;
 
         public DatabaseBrowserForm(string connectionString)
         {
@@ -38,6 +40,7 @@ namespace Oraclover
             lstTables.SelectedIndexChanged += LstTables_SelectedIndexChanged;
             btnCommit.Click += BtnCommit_Click;
             btnRollback.Click += BtnRollback_Click;
+            btnEnableEditing.Click += BtnEnableEditing_Click;
             gridRows.CellValueChanged += GridRows_CellValueChanged;
             gridRows.CellFormatting += GridRows_CellFormatting;
             FormClosing += DatabaseBrowserForm_FormClosing;
@@ -127,18 +130,34 @@ namespace Oraclover
                 DataTable details;
                 List<string> primaryKeyColumns;
                 List<string> foreignKeyColumns;
+                string? rowIdColumnName = null;
 
                 using (OracleConnection connection = new OracleConnection(connectionString))
                 {
                     connection.Open();
 
-                    using OracleCommand command = new OracleCommand(
-                        $"SELECT * FROM {QuoteIdentifier(tableName)}", connection);
-                    using OracleDataAdapter adapter = new OracleDataAdapter(command);
-                    adapter.Fill(table);
-
                     primaryKeyColumns = LoadPrimaryKeyColumns(connection, tableName);
                     foreignKeyColumns = LoadForeignKeyColumns(connection, tableName);
+                    string selectQuery;
+                    if (primaryKeyColumns.Count == 0)
+                    {
+                        rowIdColumnName =
+                            $"ORACLOVER_ROWID_{Guid.NewGuid():N}".ToUpperInvariant();
+                        selectQuery =
+                            $"SELECT t.*, ROWIDTOCHAR(t.ROWID) AS {QuoteIdentifier(rowIdColumnName)} " +
+                            $"FROM {QuoteIdentifier(tableName)} t";
+                    }
+                    else
+                    {
+                        selectQuery = $"SELECT * FROM {QuoteIdentifier(tableName)}";
+                    }
+
+                    using (OracleCommand command = new OracleCommand(selectQuery, connection))
+                    using (OracleDataAdapter adapter = new OracleDataAdapter(command))
+                    {
+                        adapter.Fill(table);
+                    }
+
                     constraints = LoadMetadataTable(connection, tableName,
                         "SELECT c.CONSTRAINT_NAME, " +
                         "CASE c.CONSTRAINT_TYPE WHEN 'P' THEN 'PRIMARY KEY' " +
@@ -178,8 +197,14 @@ namespace Oraclover
                 currentTable = table;
                 currentTableName = tableName;
                 currentPrimaryKeyColumns = primaryKeyColumns;
+                currentRowIdColumnName = rowIdColumnName;
+                editingWithoutPrimaryKey = false;
                 gridRows.DataSource = table;
                 ApplyColumnStyles(primaryKeyColumns, foreignKeyColumns);
+                if (rowIdColumnName != null && gridRows.Columns.Contains(rowIdColumnName))
+                {
+                    gridRows.Columns[rowIdColumnName].Visible = false;
+                }
                 gridConstraints.DataSource = constraints;
                 gridTriggers.DataSource = triggers;
                 gridIndexes.DataSource = indexes;
@@ -187,18 +212,8 @@ namespace Oraclover
 
                 bool canEdit = currentPrimaryKeyColumns.Count > 0;
                 gridRows.ReadOnly = !canEdit;
-                lblTableInfo.Text = canEdit
-                    ? $"{tableName} — {table.Columns.Count} columns, {table.Rows.Count} rows"
-                    : $"{tableName} — {table.Columns.Count} columns, {table.Rows.Count} rows (read-only: no primary key)";
-
-                if (!canEdit)
-                {
-                    MessageBox.Show(
-                        $"Table {tableName} has no primary key. It is shown read-only because rows cannot be updated safely.",
-                        "Table is read-only",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Information);
-                }
+                btnEnableEditing.Visible = !canEdit && rowIdColumnName != null;
+                UpdateTableInfo();
 
                 UpdateActionButtons();
             }
@@ -280,7 +295,8 @@ namespace Oraclover
             {
                 bool isPrimaryKey = primaryKeys.Contains(column.Name);
                 bool isForeignKey = foreignKeys.Contains(column.Name);
-                column.ReadOnly = isPrimaryKey;
+                column.ReadOnly = isPrimaryKey ||
+                    string.Equals(column.Name, currentRowIdColumnName, StringComparison.OrdinalIgnoreCase);
 
                 FontStyle style = FontStyle.Regular;
                 if (isPrimaryKey) style |= FontStyle.Bold;
@@ -302,7 +318,7 @@ namespace Oraclover
             }
 
             if (currentTable == null || currentTableName == null ||
-                currentPrimaryKeyColumns.Count == 0)
+                (currentPrimaryKeyColumns.Count == 0 && !editingWithoutPrimaryKey))
             {
                 return;
             }
@@ -322,13 +338,12 @@ namespace Oraclover
                     foreach (DataRow row in changedRows)
                     {
                         UpdateRow(connection, transaction, currentTableName,
-                            currentPrimaryKeyColumns, row);
+                            currentPrimaryKeyColumns, currentRowIdColumnName, row);
                     }
 
                     transaction.Commit();
                     currentTable.AcceptChanges();
-                    lblTableInfo.Text =
-                        $"{currentTableName} — {currentTable.Columns.Count} columns, {currentTable.Rows.Count} rows";
+                    UpdateTableInfo();
                     UpdateActionButtons();
                     MessageBox.Show("Changes committed.", "Commit complete",
                         MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -361,6 +376,7 @@ namespace Oraclover
             OracleTransaction transaction,
             string tableName,
             IReadOnlyList<string> primaryKeyColumns,
+            string? rowIdColumnName,
             DataRow row)
         {
             List<string> setClauses = new List<string>();
@@ -368,6 +384,11 @@ namespace Oraclover
 
             foreach (DataColumn column in row.Table.Columns)
             {
+                if (column.ColumnName == rowIdColumnName)
+                {
+                    continue;
+                }
+
                 if (row[column, DataRowVersion.Current].Equals(row[column, DataRowVersion.Original]))
                 {
                     continue;
@@ -397,6 +418,22 @@ namespace Oraclover
                 }
             }
 
+            if (primaryKeyColumns.Count == 0)
+            {
+                if (rowIdColumnName == null)
+                {
+                    throw new InvalidOperationException(
+                        $"Cannot safely identify a row in {tableName} without a primary key or ROWID.");
+                }
+
+                string parameterName = $"rowId{parameters.Count}";
+                whereClauses.Add($"ROWIDTOCHAR(ROWID) = :{parameterName}");
+                OracleParameter rowIdParameter =
+                    new OracleParameter(parameterName, OracleDbType.Varchar2);
+                rowIdParameter.Value = row[rowIdColumnName, DataRowVersion.Original];
+                parameters.Add(rowIdParameter);
+            }
+
             using OracleCommand command = new OracleCommand(
                 $"UPDATE {QuoteIdentifier(tableName)} SET {string.Join(", ", setClauses)} " +
                 $"WHERE {string.Join(" AND ", whereClauses)}",
@@ -423,6 +460,32 @@ namespace Oraclover
             UpdateActionButtons();
         }
 
+        private void BtnEnableEditing_Click(object? sender, EventArgs e)
+        {
+            if (currentTable == null ||
+                currentPrimaryKeyColumns.Count > 0 ||
+                currentRowIdColumnName == null)
+            {
+                return;
+            }
+
+            DialogResult result = MessageBox.Show(
+                "This table has no primary key. Edits will target the loaded Oracle ROWID instead. " +
+                "If rows are reorganized before committing, the update will fail rather than guess which row to change. " +
+                "Enable editing anyway?",
+                "Edit table without a primary key",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2);
+            if (result != DialogResult.Yes) return;
+
+            editingWithoutPrimaryKey = true;
+            gridRows.ReadOnly = false;
+            btnEnableEditing.Visible = false;
+            UpdateTableInfo();
+            UpdateActionButtons();
+        }
+
         private void GridRows_CellValueChanged(object? sender, DataGridViewCellEventArgs e)
         {
             UpdateActionButtons();
@@ -445,10 +508,31 @@ namespace Oraclover
         private void UpdateActionButtons()
         {
             bool canCommit = currentTable != null &&
-                currentPrimaryKeyColumns.Count > 0 &&
+                (currentPrimaryKeyColumns.Count > 0 || editingWithoutPrimaryKey) &&
                 currentTable.GetChanges(DataRowState.Modified) != null;
             btnCommit.Enabled = canCommit;
             btnRollback.Enabled = canCommit;
+        }
+
+        private void UpdateTableInfo()
+        {
+            if (currentTable == null || currentTableName == null)
+            {
+                lblTableInfo.Text = "Select a table to view its columns and rows.";
+                return;
+            }
+
+            int columnCount = currentTable.Columns.Count -
+                (currentRowIdColumnName == null ? 0 : 1);
+            string editStatus = currentPrimaryKeyColumns.Count > 0
+                ? ""
+                : editingWithoutPrimaryKey
+                    ? " (editing by ROWID; no primary key)"
+                    : currentRowIdColumnName != null
+                        ? " (read-only: no primary key; editing by ROWID is available)"
+                        : " (read-only: no primary key or usable ROWID)";
+            lblTableInfo.Text =
+                $"{currentTableName} — {columnCount} columns, {currentTable.Rows.Count} rows{editStatus}";
         }
 
         private void RestoreTableSelection()

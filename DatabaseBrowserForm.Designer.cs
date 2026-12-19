@@ -14,6 +14,7 @@ namespace Oraclover
         private System.Windows.Forms.FlowLayoutPanel actionPanel = null!;
         private System.Windows.Forms.Button btnCommit = null!;
         private System.Windows.Forms.Button btnRollback = null!;
+        private System.Windows.Forms.Button btnEnableEditing = null!;
         private System.Windows.Forms.TabControl tabTableView = null!;
         private System.Windows.Forms.TabPage tabData = null!;
         private System.Windows.Forms.TabPage tabConstraints = null!;
@@ -46,6 +47,7 @@ namespace Oraclover
             actionPanel = new System.Windows.Forms.FlowLayoutPanel();
             btnCommit = new System.Windows.Forms.Button();
             btnRollback = new System.Windows.Forms.Button();
+            btnEnableEditing = new System.Windows.Forms.Button();
             tabTableView = new System.Windows.Forms.TabControl();
             tabData = new System.Windows.Forms.TabPage();
             tabConstraints = new System.Windows.Forms.TabPage();
@@ -200,6 +202,7 @@ namespace Oraclover
 
             actionPanel.Controls.Add(btnRollback);
             actionPanel.Controls.Add(btnCommit);
+            actionPanel.Controls.Add(btnEnableEditing);
             actionPanel.Dock = System.Windows.Forms.DockStyle.Bottom;
             actionPanel.FlowDirection = System.Windows.Forms.FlowDirection.RightToLeft;
             actionPanel.Name = "actionPanel";
@@ -221,6 +224,13 @@ namespace Oraclover
             btnCommit.TabIndex = 1;
             btnCommit.Text = "Commit";
             btnCommit.UseVisualStyleBackColor = true;
+
+            btnEnableEditing.Name = "btnEnableEditing";
+            btnEnableEditing.Size = new System.Drawing.Size(190, 30);
+            btnEnableEditing.TabIndex = 2;
+            btnEnableEditing.Text = "Enable editing anyway";
+            btnEnableEditing.UseVisualStyleBackColor = true;
+            btnEnableEditing.Visible = false;
 
             AutoScaleDimensions = new System.Drawing.SizeF(7F, 15F);
             AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
