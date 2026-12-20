@@ -97,29 +97,20 @@ namespace Oraclover
             try
             {
                 Exception? connectionError = await TestConnectionAsync(connectionString);
-                if (connectionError != null && useTcps)
-                {
-                    DialogResult fallbackResult = MessageBox.Show(
-                        this,
-                        $"The TCPS connection failed:{Environment.NewLine}{connectionError.Message}" +
-                            $"{Environment.NewLine}{Environment.NewLine}Try again without TCPS? " +
-                            "Credentials and database traffic may then be sent unencrypted.",
-                        "TCPS connection failed",
-                        MessageBoxButtons.YesNo,
-                        MessageBoxIcon.Warning,
-                        MessageBoxDefaultButton.Button2);
-                    if (fallbackResult != DialogResult.Yes) return;
-
-                    useTcps = false;
-                    connectionString = BuildConnectionString(
-                        username, password, address, port, service, useTcps);
-                    connectionError = await TestConnectionAsync(connectionString);
-                }
-
                 if (connectionError != null)
                 {
+                    string message = useTcps
+                        ? "Unable to connect using TCPS."
+                        : "Unable to connect using TCP.";
+                    if (useTcps)
+                    {
+                        message += Environment.NewLine +
+                            "If this listener intentionally uses unencrypted TCP, uncheck the " +
+                            "TCPS option and try again.";
+                    }
+
                     MessageBox.Show(
-                        $"Unable to connect to the Oracle database: {connectionError.Message}",
+                        $"{message}{Environment.NewLine}{Environment.NewLine}{connectionError.Message}",
                         "Login failed",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Error);

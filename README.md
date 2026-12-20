@@ -108,7 +108,7 @@ Oracle Database 12c Release 1 (12.1.0.2) or later is the recommended minimum dat
 4. Keep **Require encrypted TCPS and server verification** enabled unless your Oracle listener and wallet/TLS setup have been configured for TCPS.
 5. Select **Login**.
 
-The login window validates and tests the connection before opening the database browser. If TCPS fails, it offers an explicit, warned retry without TCPS. If the required .NET 10 Desktop Runtime is missing, the Windows app host displays its runtime installation guidance before the application starts. Install the x64 Desktop Runtime from the [official .NET 10 download page](https://dotnet.microsoft.com/download/dotnet/10.0).
+The login window validates and tests the connection before opening the database browser. A failed TCPS attempt does not automatically retry over TCP; to use a listener configured for unencrypted TCP, explicitly uncheck the TCPS option and acknowledge the warning. If the required .NET 10 Desktop Runtime is missing, the Windows app host displays its runtime installation guidance before the application starts. Install the x64 Desktop Runtime from the [official .NET 10 download page](https://dotnet.microsoft.com/download/dotnet/10.0).
 
 ### Build and run from source
 
@@ -139,17 +139,29 @@ The publish target creates:
 
 - `bin/Release/net10.0-windows/win-x64/publish/Oraclover.exe`
 - `releases/Oraclover_YY.MM.DD.exe`
+- `releases/Oraclover_YY.MM.DD.exe.sha256`
 - `releases/icon.ico`
 
 The executable name and window title use the build version. The version is generated from the publish date as `yy.MM.dd`. For example, a build on December 19, 2026 produces version `26.12.19` and `Oraclover_26.12.19.exe`.
 
 When publishing multiple builds on the same day, pass a unique version with a revision suffix (for example, `-p:Version=26.12.20.2`) to avoid overwriting the earlier dated executable.
 
+Verify a release checksum in PowerShell:
+
+```powershell
+$exe = ".\releases\Oraclover_YY.MM.DD.exe"
+$expected = (Get-Content "$exe.sha256").Split(' ')[0]
+$actual = (Get-FileHash $exe -Algorithm SHA256).Hash
+if ($actual -ne $expected) { throw "Checksum mismatch" }
+```
+
+The checksum detects file changes only when the checksum itself was obtained from a trusted source. It is not a digital signature and does not prove who published the executable. Beta releases are not Authenticode-signed; Windows may show an unknown-publisher warning.
+
 ## Connection security
 
-TCPS is enabled by default in the login window. When TCPS is selected, the application constructs and tests an Oracle TCPS connection with SSL server DN matching. If that connection fails, you can retry using TCP without encryption.
+TCPS is enabled by default in the login window. When TCPS is selected, the application constructs and tests an Oracle TCPS connection with SSL server DN matching. A failed TCPS attempt leaves the login form open and does not trigger a TCP downgrade.
 
-If TCPS is disabled or you choose the TCP fallback, Oraclover warns that credentials and database traffic may be sent unencrypted. This option should only be used for a trusted network or a database listener that intentionally uses a non-TLS connection.
+To intentionally use TCP, uncheck the TCPS option before logging in. Oraclover warns that credentials and database traffic may be sent unencrypted. Only use this for a database listener that intentionally uses non-TLS connections on a trusted network.
 
 The browser's connection indicator shows whether the session uses **TCPS** or **TCP**, including while reconnecting. Use **Disconnect** to close the browser and return to the login screen. The browser checks connectivity every five seconds; when it detects a lost connection, it retries and refreshes the table list when the database is reachable again.
 

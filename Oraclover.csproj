@@ -24,10 +24,20 @@
   <Target Name="CopyDatedExe" AfterTargets="Publish">
     <PropertyGroup>
       <ReleaseDate>$(Version)</ReleaseDate>
+      <ReleaseExeName>Oraclover_$(ReleaseDate).exe</ReleaseExeName>
+      <ReleaseExePath>$(MSBuildProjectDirectory)\releases\$(ReleaseExeName)</ReleaseExePath>
+      <ReleaseChecksumPath>$(ReleaseExePath).sha256</ReleaseChecksumPath>
     </PropertyGroup>
     <MakeDir Directories="$(MSBuildProjectDirectory)\releases" />
-    <Copy SourceFiles="$(PublishDir)Oraclover.exe" DestinationFiles="$(MSBuildProjectDirectory)\releases\Oraclover_$(ReleaseDate).exe" />
+    <Copy SourceFiles="$(PublishDir)Oraclover.exe" DestinationFiles="$(ReleaseExePath)" />
     <Copy SourceFiles="$(MSBuildProjectDirectory)\icon.ico" DestinationFiles="$(MSBuildProjectDirectory)\releases\icon.ico" />
+    <GetFileHash Files="$(ReleaseExePath)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="ReleaseExeSha256" />
+    </GetFileHash>
+    <WriteLinesToFile
+      File="$(ReleaseChecksumPath)"
+      Lines="$(ReleaseExeSha256) *$(ReleaseExeName)"
+      Overwrite="true" />
   </Target>
 
 </Project>
