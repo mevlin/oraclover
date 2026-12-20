@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Oracle.ManagedDataAccess.Client;
 
@@ -8,6 +9,8 @@ namespace Oraclover
     public partial class LoginForm : Form
     {
         public string ConnectionString { get; private set; } = "";
+        public bool UsesTcps { get; private set; }
+        public string ConnectionIdentity { get; private set; } = "";
 
         public LoginForm()
         {
@@ -25,7 +28,7 @@ namespace Oraclover
             };
         }
 
-        private void btnLogin_Click(object sender, EventArgs e)
+        private async void btnLogin_Click(object sender, EventArgs e)
         {
             if (string.IsNullOrWhiteSpace(txtUsername.Text) ||
                 string.IsNullOrWhiteSpace(txtPassword.Text) ||
@@ -72,7 +75,8 @@ namespace Oraclover
                 return;
             }
 
-            if (!chkRequireTcps.Checked &&
+            bool useTcps = chkRequireTcps.Checked;
+            if (!useTcps &&
                 MessageBox.Show(
                     "TCPS is disabled. Credentials and database traffic may be sent unencrypted. Continue?",
                     "Unencrypted connection",
@@ -83,19 +87,110 @@ namespace Oraclover
                 return;
             }
 
-            string dataSource = chkRequireTcps.Checked
+            string username = txtUsername.Text.Trim();
+            string password = txtPassword.Text;
+            string connectionString = BuildConnectionString(
+                username, password, address, port, service, useTcps);
+
+            SetConnecting(true);
+            UseWaitCursor = true;
+            try
+            {
+                Exception? connectionError = await TestConnectionAsync(connectionString);
+                if (connectionError != null && useTcps)
+                {
+                    DialogResult fallbackResult = MessageBox.Show(
+                        this,
+                        $"The TCPS connection failed:{Environment.NewLine}{connectionError.Message}" +
+                            $"{Environment.NewLine}{Environment.NewLine}Try again without TCPS? " +
+                            "Credentials and database traffic may then be sent unencrypted.",
+                        "TCPS connection failed",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Warning,
+                        MessageBoxDefaultButton.Button2);
+                    if (fallbackResult != DialogResult.Yes) return;
+
+                    useTcps = false;
+                    connectionString = BuildConnectionString(
+                        username, password, address, port, service, useTcps);
+                    connectionError = await TestConnectionAsync(connectionString);
+                }
+
+                if (connectionError != null)
+                {
+                    MessageBox.Show(
+                        $"Unable to connect to the Oracle database: {connectionError.Message}",
+                        "Login failed",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                    return;
+                }
+
+                ConnectionString = connectionString;
+                UsesTcps = useTcps;
+                ConnectionIdentity = $"{username} @ {address}:{port}/{service}";
+                DialogResult = DialogResult.OK;
+                Close();
+            }
+            finally
+            {
+                if (!IsDisposed)
+                {
+                    SetConnecting(false);
+                    UseWaitCursor = false;
+                }
+            }
+        }
+
+        private void SetConnecting(bool connecting)
+        {
+            btnLogin.Enabled = !connecting;
+            btnLogin.Text = connecting ? "Connecting..." : "Login";
+            btnCancel.Enabled = !connecting;
+            btnTheme.Enabled = !connecting;
+            txtUsername.Enabled = !connecting;
+            txtPassword.Enabled = !connecting;
+            txtAddress.Enabled = !connecting;
+            txtPort.Enabled = !connecting;
+            txtService.Enabled = !connecting;
+            chkRequireTcps.Enabled = !connecting;
+        }
+
+        private static string BuildConnectionString(
+            string username,
+            string password,
+            string address,
+            int port,
+            string service,
+            bool useTcps)
+        {
+            string dataSource = useTcps
                 ? $"(DESCRIPTION=(ADDRESS=(PROTOCOL=TCPS)(HOST={address})(PORT={port}))" +
                     $"(SECURITY=(SSL_SERVER_DN_MATCH=YES))(CONNECT_DATA=(SERVICE_NAME={service})))"
                 : $"{address}:{port}/{service}";
-            ConnectionString = new OracleConnectionStringBuilder
+            return new OracleConnectionStringBuilder
             {
-                UserID = txtUsername.Text.Trim(),
-                Password = txtPassword.Text,
+                UserID = username,
+                Password = password,
                 DataSource = dataSource
             }.ConnectionString;
+        }
 
-            DialogResult = DialogResult.OK;
-            Close();
+        private static Task<Exception?> TestConnectionAsync(string connectionString)
+        {
+            return Task.Run<Exception?>(() =>
+            {
+                try
+                {
+                    using OracleConnection connection = new OracleConnection(connectionString);
+                    connection.Open();
+                    return null;
+                }
+                catch (Exception ex)
+                {
+                    return ex;
+                }
+            });
         }
 
         private static bool IsValidServiceName(string service)

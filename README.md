@@ -9,13 +9,19 @@ Built with C# and Windows Forms on .NET 10, with Oracle Managed Data Access (ODP
 ### Database browsing
 
 - Browse all tables owned by the connected Oracle user.
+- Display the connected username and database host/service in the browser title and header.
 - Search the table list and inspect table data.
+- Load up to the first 500 rows per table and show the total row count when more are available.
 - View table columns, constraints, triggers, indexes, and table details.
 - Filter visible text columns with incremental text search.
-- Apply a custom `WHERE` condition to the loaded table data.
+- Right-click a data cell to open its full contents in a separate window.
+- Apply a custom Oracle `WHERE` condition and `ORDER BY` before the 500-row limit.
+- Sort by clicking a column header; the browser reloads the first 500 rows in that order.
 - Refresh the current table while optionally preserving filters.
 - Export the visible data to CSV.
 - Open more than one browser window for the same connection.
+- Disconnect and return to the login screen.
+- Check the database connection every five seconds and retry when connectivity is lost.
 
 ### Data editing
 
@@ -68,6 +74,7 @@ The **Diagnostics** menu includes:
 
 - Choose a light or dark preset, or customize the application background, surfaces, text, accent, borders, and alternating grid rows.
 - Change the interface font family and size, and see changes in the live preview before applying.
+- Scale window layouts with the selected font size so controls remain usable across windows.
 - Import and export reusable theme profile JSON files.
 - The applied theme is saved locally and restored on the next launch.
 - Open a separate browser window.
@@ -101,7 +108,7 @@ Oracle Database 12c Release 1 (12.1.0.2) or later is the recommended minimum dat
 4. Keep **Require encrypted TCPS and server verification** enabled unless your Oracle listener and wallet/TLS setup have been configured for TCPS.
 5. Select **Login**.
 
-The login window validates the username, password, host, port, and service name before opening the database browser. If the required .NET 10 Desktop Runtime is missing, the Windows app host displays its runtime installation guidance before the application starts. Install the x64 Desktop Runtime from the [official .NET 10 download page](https://dotnet.microsoft.com/download/dotnet/10.0).
+The login window validates and tests the connection before opening the database browser. If TCPS fails, it offers an explicit, warned retry without TCPS. If the required .NET 10 Desktop Runtime is missing, the Windows app host displays its runtime installation guidance before the application starts. Install the x64 Desktop Runtime from the [official .NET 10 download page](https://dotnet.microsoft.com/download/dotnet/10.0).
 
 ### Build and run from source
 
@@ -140,22 +147,28 @@ When publishing multiple builds on the same day, pass a unique version with a re
 
 ## Connection security
 
-TCPS is enabled by default in the login window. When TCPS is selected, the application constructs an Oracle TCPS connection with SSL server DN matching.
+TCPS is enabled by default in the login window. When TCPS is selected, the application constructs and tests an Oracle TCPS connection with SSL server DN matching. If that connection fails, you can retry using TCP without encryption.
 
-If TCPS is disabled, Oraclover warns that credentials and database traffic may be sent unencrypted. This option should only be used for a trusted network or a database listener that intentionally uses a non-TLS connection.
+If TCPS is disabled or you choose the TCP fallback, Oraclover warns that credentials and database traffic may be sent unencrypted. This option should only be used for a trusted network or a database listener that intentionally uses a non-TLS connection.
+
+The browser's connection indicator shows whether the session uses **TCPS** or **TCP**, including while reconnecting. Use **Disconnect** to close the browser and return to the login screen. The browser checks connectivity every five seconds; when it detects a lost connection, it retries and refreshes the table list when the database is reachable again.
 
 ## Using the browser
 
 1. Select a table from the table list.
-2. Use the text filter to search text columns.
-3. Use the **WHERE / ORDER BY** field to filter or sort the loaded rows, then select **Apply**.
+2. Use the text filter to search the currently loaded rows.
+3. Use the **WHERE / ORDER BY** field to filter or sort rows in Oracle, then select **Apply**.
 4. Use **Refresh** to reload the table.
 5. Use **Export CSV** to save the currently displayed rows.
 6. Open **Columns**, **Constraints**, **Triggers**, **Indexes**, or **Details** to inspect table metadata.
+7. Click a data-column header to reload the first 500 matching rows in that column's sort order.
+8. Right-click a cell and choose **Open cell contents...** to view and copy its value in a separate window. Binary values are shown as hexadecimal.
 
 If a table has a primary key, primary-key columns are bold and italic in the grid and are not editable. If a table has no primary key, editing is read-only by default. An optional ROWID mode enables editing when the Oracle row is identifiable by ROWID.
 
-The **WHERE / ORDER BY** field works on the rows already loaded into the browser; it does not rerun a query on Oracle. Enter a row-filter expression alone, `ORDER BY TIME` to sort without adding a row filter, or combine them as `STATUS = 'OPEN' ORDER BY TIME DESC`. Sort by multiple columns with commas and optional `ASC` or `DESC` directions. The separate text-search filter remains active independently.
+The **WHERE / ORDER BY** field is applied by Oracle before the 500-row limit. Enter a condition alone, `ORDER BY TIME` to sort without filtering, or combine them as `STATUS = 'OPEN' ORDER BY TIME DESC`. Sort by multiple columns with commas and optional `ASC` or `DESC` directions. The table status row reports the exact total matching the database `WHERE` condition when more than 500 rows match. The separate text-search filter remains local to the loaded rows.
+
+For responsiveness, the browser loads at most the first 500 rows returned by Oracle for each table. Database `WHERE` and `ORDER BY` conditions and column-header sorting determine which rows those are. Text search and CSV export apply to the loaded rows.
 
 ## SQL worksheet behavior
 

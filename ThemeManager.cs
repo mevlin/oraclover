@@ -20,8 +20,19 @@ namespace Oraclover
 
         public static void Apply(Control root, ThemeProfile profile)
         {
+            if (root is Form form && form.AutoScaleMode != AutoScaleMode.Font)
+            {
+                form.AutoScaleDimensions = new SizeF(7F, 15F);
+                form.AutoScaleMode = AutoScaleMode.Font;
+            }
+
             Font font = new Font(profile.FontFamily, profile.FontSize);
             Apply(root, profile, font);
+            if (root is ContainerControl container)
+            {
+                container.PerformAutoScale();
+                container.PerformLayout();
+            }
         }
 
         private static void Apply(Control root, ThemeProfile profile, Font font)

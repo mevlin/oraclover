@@ -113,6 +113,7 @@ namespace Oraclover
             lblTableSummary.Anchor = System.Windows.Forms.AnchorStyles.Top
                 | System.Windows.Forms.AnchorStyles.Left
                 | System.Windows.Forms.AnchorStyles.Right;
+            lblTableSummary.AutoEllipsis = true;
             lblTableSummary.Location = new System.Drawing.Point(180, 30);
             lblTableSummary.Name = "lblTableSummary";
             lblTableSummary.Padding = new System.Windows.Forms.Padding(8, 0, 0, 0);

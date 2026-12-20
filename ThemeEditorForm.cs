@@ -290,7 +290,6 @@ namespace Oraclover
         private void UpdatePreview()
         {
             ThemeManager.Apply(this, profile);
-            ThemeManager.Apply(previewGroup, profile);
             UpdateColorButtons();
         }
 

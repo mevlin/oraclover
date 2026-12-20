@@ -9,34 +9,55 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Oracle.ManagedDataAccess.Client;
+using Oracle.ManagedDataAccess.Types;
 
 namespace Oraclover
 {
     public partial class DatabaseBrowserForm : Form
     {
-        private const int OracleFetchSizeBytes = 1024 * 1024;
+        private const int OracleFetchSizeBytes = 4 * 1024 * 1024;
+        private const int MaximumLoadedRows = 500;
+        private sealed record SortTerm(string ColumnName, bool Descending);
+
         private readonly string connectionString;
+        private readonly bool usesTcps;
+        private readonly string connectionIdentity;
         private readonly List<string> allTables = new List<string>();
         private readonly List<SqlWorksheetForm> openWorksheets = new List<SqlWorksheetForm>();
         private readonly List<DatabaseObjectsForm> openObjectBrowsers =
             new List<DatabaseObjectsForm>();
         private readonly HashSet<string> loadedMetadata = new HashSet<string>();
         private readonly HashSet<string> loadingMetadata = new HashSet<string>();
+        private readonly System.Windows.Forms.Timer reconnectTimer =
+            new System.Windows.Forms.Timer();
         private DataTable? currentTable;
         private string? currentTableName;
+        private long? exactTableRowCount;
         private List<string> currentPrimaryKeyColumns = new List<string>();
         private List<string> currentForeignKeyColumns = new List<string>();
         private string? currentRowIdColumnName;
         private string appliedWhereFilter = "";
-        private string appliedSort = "";
+        private List<SortTerm> appliedSort = new List<SortTerm>();
         private int metadataRequestVersion;
         private bool editingWithoutPrimaryKey;
         private bool isConnected;
+        private bool reconnectCheckInProgress;
+        private bool hasMoreRows;
+        private bool totalRowCountPending;
 
-        public DatabaseBrowserForm(string connectionString)
+        public bool ReturnToLogin { get; private set; }
+
+        public DatabaseBrowserForm(
+            string connectionString,
+            bool usesTcps,
+            string connectionIdentity)
         {
             InitializeComponent();
             this.connectionString = connectionString;
+            this.usesTcps = usesTcps;
+            this.connectionIdentity = connectionIdentity;
+            lblTableSummary.Text = $"Connected as {connectionIdentity}";
+            InitializeCellContextMenu();
             InitializeDiagnosticsMenu();
             tableToolbar.SizeChanged += (_, _) => LayoutTableToolbar();
             LayoutTableToolbar();
@@ -50,7 +71,7 @@ namespace Oraclover
             string versionText = appVersion != null
                 ? $"{appVersion.Major}.{appVersion.Minor}.{appVersion.Build}"
                 : "";
-            Text = $"Oraclover {versionText}";
+            Text = $"Oraclover {versionText} - {connectionIdentity}";
 
             string iconPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "icon.ico");
             Icon? applicationIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -74,13 +95,22 @@ namespace Oraclover
             txtRowFilter.TextChanged += TxtRowFilter_TextChanged;
             gridRows.CellValueChanged += GridRows_CellValueChanged;
             gridRows.CellFormatting += GridRows_CellFormatting;
+            gridRows.ColumnHeaderMouseClick += GridRows_ColumnHeaderMouseClick;
             tabTableView.SelectedIndexChanged += TabTableView_SelectedIndexChanged;
             tabTableView.DrawItem += TabTableView_DrawItem;
             FormClosing += DatabaseBrowserForm_FormClosing;
+            FormClosed += (_, _) =>
+            {
+                reconnectTimer.Stop();
+                reconnectTimer.Dispose();
+            };
             ThemeManager.ProfileChanged += ApplyThemeProfile;
             Disposed += (_, _) => ThemeManager.ProfileChanged -= ApplyThemeProfile;
+            reconnectTimer.Interval = 5000;
+            reconnectTimer.Tick += ReconnectTimer_Tick;
             UpdateTabHeaderFill();
             ApplyThemeProfile();
+            reconnectTimer.Start();
         }
 
         private void LayoutTableToolbar()
@@ -98,6 +128,207 @@ namespace Oraclover
             txtWhereFilter.Width = Math.Max(95, inputWidth - txtRowFilter.Width);
         }
 
+        private void InitializeCellContextMenu()
+        {
+            ContextMenuStrip contextMenu = new ContextMenuStrip();
+            ToolStripMenuItem openContentsItem =
+                new ToolStripMenuItem("Open cell contents...");
+            openContentsItem.Click += OpenCellContents_Click;
+            contextMenu.Items.Add(openContentsItem);
+
+            components ??= new System.ComponentModel.Container();
+            components.Add(contextMenu);
+            gridRows.CellContextMenuStripNeeded += (_, e) =>
+            {
+                if (e.RowIndex >= 0 && e.ColumnIndex >= 0)
+                {
+                    gridRows.CurrentCell = gridRows.Rows[e.RowIndex].Cells[e.ColumnIndex];
+                    e.ContextMenuStrip = contextMenu;
+                }
+            };
+            gridRows.CellMouseDown += (_, e) =>
+            {
+                if (e.Button == MouseButtons.Right && e.RowIndex >= 0 && e.ColumnIndex >= 0)
+                {
+                    gridRows.CurrentCell = gridRows.Rows[e.RowIndex].Cells[e.ColumnIndex];
+                }
+            };
+        }
+
+        private async void OpenCellContents_Click(object? sender, EventArgs e)
+        {
+            DataGridViewCell? cell = gridRows.CurrentCell;
+            string? tableName = currentTableName;
+            if (cell == null || tableName == null || cell.RowIndex < 0 ||
+                cell.ColumnIndex < 0)
+            {
+                return;
+            }
+
+            DataGridViewColumn? owningColumn = cell.OwningColumn;
+            DataGridViewRow? owningRow = cell.OwningRow;
+            if (owningColumn == null || owningRow == null) return;
+
+            string columnName = owningColumn.DataPropertyName;
+            if (string.IsNullOrEmpty(columnName) ||
+                string.Equals(columnName, currentRowIdColumnName, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            object? value = cell.Value;
+            try
+            {
+                string contents;
+                if (value is OracleClob or OracleBlob)
+                {
+                    contents = await LoadLargeCellContentsAsync(
+                        tableName, owningRow, columnName);
+                }
+                else if (value is byte[])
+                {
+                    contents = await Task.Run(() => FormatCellContents(value));
+                }
+                else
+                {
+                    contents = FormatCellContents(value);
+                }
+                ShowCellContentsWindow(tableName, columnName, contents);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    $"Unable to open the cell contents: {ex.Message}",
+                    "Cell contents",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+        }
+
+        private async Task<string> LoadLargeCellContentsAsync(
+            string tableName,
+            DataGridViewRow gridRow,
+            string columnName)
+        {
+            if (gridRow.DataBoundItem is not DataRowView rowView)
+            {
+                throw new InvalidOperationException(
+                    "The selected grid row is not bound to a database row.");
+            }
+
+            DataRow row = rowView.Row;
+            List<string> whereClauses = new List<string>();
+            List<OracleParameter> parameters = new List<OracleParameter>();
+            foreach (string keyColumn in currentPrimaryKeyColumns)
+            {
+                object originalValue = row[keyColumn, DataRowVersion.Original];
+                string quotedColumn = QuoteIdentifier(keyColumn);
+                if (originalValue == DBNull.Value)
+                {
+                    whereClauses.Add($"{quotedColumn} IS NULL");
+                }
+                else
+                {
+                    string parameterName = $"key{parameters.Count}";
+                    whereClauses.Add($"{quotedColumn} = :{parameterName}");
+                    parameters.Add(new OracleParameter(parameterName, originalValue));
+                }
+            }
+
+            if (currentPrimaryKeyColumns.Count == 0)
+            {
+                if (currentRowIdColumnName == null)
+                {
+                    throw new InvalidOperationException(
+                        $"Cannot identify the selected row in {tableName}.");
+                }
+
+                string parameterName = $"rowId{parameters.Count}";
+                whereClauses.Add($"ROWIDTOCHAR(ROWID) = :{parameterName}");
+                OracleParameter rowIdParameter =
+                    new OracleParameter(parameterName, OracleDbType.Varchar2)
+                    {
+                        Value = row[currentRowIdColumnName, DataRowVersion.Original]
+                    };
+                parameters.Add(rowIdParameter);
+            }
+
+            return await Task.Run(() =>
+            {
+                using OracleConnection connection = new OracleConnection(connectionString);
+                connection.Open();
+                using OracleCommand command = new OracleCommand(
+                    $"SELECT {QuoteIdentifier(columnName)} FROM {QuoteIdentifier(tableName)} " +
+                    $"WHERE {string.Join(" AND ", whereClauses)}",
+                    connection);
+                command.BindByName = true;
+                command.Parameters.AddRange(parameters.ToArray());
+                return FormatCellContents(command.ExecuteScalar());
+            });
+        }
+
+        private static string FormatCellContents(object? value)
+        {
+            if (value == null || value == DBNull.Value) return "NULL";
+            if (value is OracleClob clob)
+            {
+                using (clob)
+                {
+                    return clob.IsNull ? "NULL" : clob.Value;
+                }
+            }
+            if (value is OracleBlob blob)
+            {
+                using (blob)
+                {
+                    return blob.IsNull
+                        ? "NULL"
+                        : FormatBinaryContents(blob.Value);
+                }
+            }
+            if (value is byte[] bytes) return FormatBinaryContents(bytes);
+            return Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
+        }
+
+        private static string FormatBinaryContents(byte[] bytes)
+        {
+            return $"Binary data ({bytes.Length:N0} bytes), hexadecimal:{Environment.NewLine}" +
+                Convert.ToHexString(bytes);
+        }
+
+        private void ShowCellContentsWindow(
+            string tableName,
+            string columnName,
+            string contents)
+        {
+            Form contentsWindow = new Form
+            {
+                FormBorderStyle = FormBorderStyle.Sizable,
+                MaximizeBox = true,
+                MinimizeBox = false,
+                MinimumSize = new Size(480, 320),
+                Size = new Size(900, 600),
+                StartPosition = FormStartPosition.CenterParent,
+                Text = $"{tableName}.{columnName} - Cell contents"
+            };
+            TextBox contentTextBox = new TextBox
+            {
+                AcceptsReturn = true,
+                AcceptsTab = true,
+                Dock = DockStyle.Fill,
+                Font = new Font(FontFamily.GenericMonospace, 9F),
+                MaxLength = int.MaxValue,
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Both,
+                WordWrap = false,
+                Text = contents
+            };
+            contentsWindow.Controls.Add(contentTextBox);
+            ThemeManager.Apply(contentsWindow, ThemeManager.CurrentProfile);
+            contentsWindow.Show(this);
+        }
+
         private void InitializeDiagnosticsMenu()
         {
             MenuStrip menuStrip = new MenuStrip();
@@ -113,6 +344,10 @@ namespace Oraclover
             ToolStripMenuItem newBrowserWindowItem =
                 new ToolStripMenuItem("New Browser Window");
             ToolStripButton themeButton = new ToolStripButton("Theme editor...")
+            {
+                Alignment = ToolStripItemAlignment.Right
+            };
+            ToolStripButton disconnectButton = new ToolStripButton("Disconnect")
             {
                 Alignment = ToolStripItemAlignment.Right
             };
@@ -134,9 +369,15 @@ namespace Oraclover
                     new ThemeEditorForm(ThemeManager.CurrentProfile);
                 editor.ShowDialog(this);
             };
+            disconnectButton.Click += (_, _) =>
+            {
+                ReturnToLogin = true;
+                Close();
+            };
             newBrowserWindowItem.Click += (_, _) =>
             {
-                DatabaseBrowserForm window = new DatabaseBrowserForm(connectionString);
+                DatabaseBrowserForm window = new DatabaseBrowserForm(
+                    connectionString, usesTcps, connectionIdentity);
                 window.Show(this);
             };
             browseObjectsItem.Click += (_, _) =>
@@ -184,6 +425,7 @@ namespace Oraclover
             menuStrip.Items.Add(objectsMenu);
             menuStrip.Items.Add(diagnosticsMenu);
             menuStrip.Items.Add(themeButton);
+            menuStrip.Items.Add(disconnectButton);
             menuStrip.Dock = DockStyle.Top;
             menuStrip.Name = "menuDiagnostics";
             MainMenuStrip = menuStrip;
@@ -241,6 +483,8 @@ namespace Oraclover
             {
                 using OracleConnection connection = new OracleConnection(connectionString);
                 connection.Open();
+                using OracleCommand command = new OracleCommand("SELECT 1 FROM DUAL", connection);
+                command.ExecuteScalar();
                 return true;
             }
             catch
@@ -253,7 +497,34 @@ namespace Oraclover
         {
             lblStatus.BackColor = isConnected ? System.Drawing.Color.Green : System.Drawing.Color.Red;
             lblStatus.ForeColor = ThemeManager.ParseColor(ThemeManager.CurrentProfile.Foreground);
-            lblStatus.Text = isConnected ? "Connected" : "Disconnected";
+            string transport = usesTcps ? "TCPS" : "TCP";
+            lblStatus.Text = isConnected
+                ? $"Connected | {transport}"
+                : $"Reconnecting | {transport}";
+        }
+
+        private async void ReconnectTimer_Tick(object? sender, EventArgs e)
+        {
+            if (reconnectCheckInProgress || IsDisposed || Disposing) return;
+
+            reconnectCheckInProgress = true;
+            try
+            {
+                bool connectionAvailable = await Task.Run(TestConnection);
+                if (IsDisposed || Disposing) return;
+
+                bool wasConnected = isConnected;
+                isConnected = connectionAvailable;
+                UpdateConnectionStatus(isConnected);
+                if (!wasConnected && isConnected)
+                {
+                    LoadTables(preserveSelection: true);
+                }
+            }
+            finally
+            {
+                reconnectCheckInProgress = false;
+            }
         }
 
         private void ApplyThemeProfile()
@@ -328,7 +599,7 @@ namespace Oraclover
             tabHeaderFill.BringToFront();
         }
 
-        private void LoadTables()
+        private void LoadTables(bool preserveSelection = false)
         {
             try
             {
@@ -346,9 +617,13 @@ namespace Oraclover
                     allTables.Add(tableName);
                     lstTables.Items.Add(tableName);
                 }
+
+                if (preserveSelection) RestoreTableSelection();
             }
             catch (Exception ex)
             {
+                isConnected = false;
+                UpdateConnectionStatus(false);
                 MessageBox.Show($"Error loading tables: {ex.Message}", "Error",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
@@ -380,12 +655,20 @@ namespace Oraclover
             await LoadTableAsync(selectedTable);
         }
 
-        private async Task LoadTableAsync(string tableName, bool preserveFilters = false)
+        private async Task LoadTableAsync(
+            string tableName,
+            bool preserveFilters = false,
+            string? requestedWhereFilter = null,
+            List<SortTerm>? requestedSort = null,
+            string? requestedWhereText = null)
         {
             string previousTextFilter = preserveFilters ? txtRowFilter.Text : "";
-            string previousWhereText = preserveFilters ? txtWhereFilter.Text : "";
-            string previousWhereFilter = preserveFilters ? appliedWhereFilter : "";
-            string previousSort = preserveFilters ? appliedSort : "";
+            string previousWhereText = requestedWhereText ??
+                (preserveFilters ? txtWhereFilter.Text : "");
+            string previousWhereFilter = requestedWhereFilter ??
+                (preserveFilters ? appliedWhereFilter : "");
+            List<SortTerm> previousSort = requestedSort ??
+                (preserveFilters ? new List<SortTerm>(appliedSort) : new List<SortTerm>());
 
             bool tablesWereEnabled = lstTables.Enabled;
             bool searchWasEnabled = txtSearch.Enabled;
@@ -408,32 +691,65 @@ namespace Oraclover
                     List<string> primaryKeyColumns;
                     List<string> foreignKeyColumns;
                     string? rowIdColumnName = null;
+                    bool hasMoreRows = false;
 
                     using (OracleConnection connection = new OracleConnection(connectionString))
                     {
                         connection.Open();
 
-                        primaryKeyColumns = LoadPrimaryKeyColumns(connection, tableName);
-                        foreignKeyColumns = LoadForeignKeyColumns(connection, tableName);
-                        string selectQuery;
+                        (primaryKeyColumns, foreignKeyColumns) =
+                            LoadKeyColumns(connection, tableName);
+                        string selectFrom;
                         if (primaryKeyColumns.Count == 0)
                         {
                             rowIdColumnName =
                                 $"ORACLOVER_ROWID_{Guid.NewGuid():N}".ToUpperInvariant();
-                            selectQuery =
+                            selectFrom =
                                 $"SELECT t.*, ROWIDTOCHAR(t.ROWID) AS {QuoteIdentifier(rowIdColumnName)} " +
                                 $"FROM {QuoteIdentifier(tableName)} t";
                         }
                         else
                         {
-                            selectQuery = $"SELECT * FROM {QuoteIdentifier(tableName)}";
+                            selectFrom = $"SELECT * FROM {QuoteIdentifier(tableName)}";
                         }
+
+                        string whereClause = previousWhereFilter.Length == 0
+                            ? ""
+                            : $" WHERE {previousWhereFilter}";
+                        List<string> orderTerms = new List<string>(previousSort.Count);
+                        foreach (SortTerm term in previousSort)
+                        {
+                            orderTerms.Add(
+                                $"{QuoteIdentifier(term.ColumnName)} " +
+                                (term.Descending ? "DESC" : "ASC"));
+                        }
+                        string orderByClause = orderTerms.Count == 0
+                            ? ""
+                            : $" ORDER BY {string.Join(", ", orderTerms)}";
+                        string selectQuery =
+                            $"SELECT * FROM ({selectFrom}{whereClause}{orderByClause}) " +
+                            $"WHERE ROWNUM <= {MaximumLoadedRows + 1}";
 
                         using (OracleCommand command = new OracleCommand(selectQuery, connection))
                         using (OracleDataAdapter adapter = new OracleDataAdapter(command))
                         {
                             command.FetchSize = OracleFetchSizeBytes;
-                            adapter.Fill(table);
+                            adapter.AcceptChangesDuringFill = false;
+                            table.BeginLoadData();
+                            try
+                            {
+                                adapter.Fill(table);
+                            }
+                            finally
+                            {
+                                table.EndLoadData();
+                            }
+                            hasMoreRows = table.Rows.Count > MaximumLoadedRows;
+                            if (hasMoreRows)
+                            {
+                                table.Rows.RemoveAt(MaximumLoadedRows);
+                            }
+                            table.AcceptChanges();
                         }
                     }
 
@@ -441,12 +757,16 @@ namespace Oraclover
                         Table: table,
                         PrimaryKeyColumns: primaryKeyColumns,
                         ForeignKeyColumns: foreignKeyColumns,
-                        RowIdColumnName: rowIdColumnName);
+                        RowIdColumnName: rowIdColumnName,
+                        HasMoreRows: hasMoreRows);
                 });
 
                 if (IsDisposed || Disposing) return;
                 currentTableName = tableName;
                 metadataRequestVersion++;
+                hasMoreRows = loaded.HasMoreRows;
+                exactTableRowCount = hasMoreRows ? null : loaded.Table.Rows.Count;
+                totalRowCountPending = hasMoreRows;
                 loadedMetadata.Clear();
                 loadingMetadata.Clear();
                 currentPrimaryKeyColumns = loaded.PrimaryKeyColumns;
@@ -465,6 +785,11 @@ namespace Oraclover
                     previousWhereFilter,
                     previousSort);
                 _ = LoadSelectedMetadataAsync();
+                if (hasMoreRows)
+                {
+                    _ = LoadExactTableRowCountAsync(
+                        tableName, previousWhereFilter, metadataRequestVersion);
+                }
             }
             catch (Exception ex)
             {
@@ -492,17 +817,22 @@ namespace Oraclover
             string textFilter,
             string whereText,
             string whereFilter,
-            string sort)
+            List<SortTerm> sort)
         {
             currentTable = table;
             appliedWhereFilter = whereFilter;
-            appliedSort = sort;
+            appliedSort = new List<SortTerm>(sort);
             txtRowFilter.Text = textFilter;
             txtWhereFilter.Text = whereText;
-            table.DefaultView.RowFilter = BuildCombinedRowFilter(
-                table, textFilter, whereFilter);
-            table.DefaultView.Sort = sort;
+            table.DefaultView.RowFilter = BuildRowFilter(table, textFilter);
+            table.DefaultView.Sort = "";
             gridRows.DataSource = table;
+            foreach (DataGridViewColumn column in gridRows.Columns)
+            {
+                column.SortMode = DataGridViewColumnSortMode.Programmatic;
+                column.HeaderCell.SortGlyphDirection = SortOrder.None;
+            }
+            UpdateSortGlyphs();
             ApplyColumnStyles(currentPrimaryKeyColumns, currentForeignKeyColumns);
             if (currentRowIdColumnName != null)
             {
@@ -519,36 +849,37 @@ namespace Oraclover
             UpdateActionButtons();
         }
 
-        private static List<string> LoadPrimaryKeyColumns(OracleConnection connection, string tableName)
+        private void UpdateSortGlyphs()
         {
-            List<string> columns = new List<string>();
-            using OracleCommand command = new OracleCommand(
-                "SELECT cc.COLUMN_NAME " +
-                "FROM USER_CONSTRAINTS c " +
-                "JOIN USER_CONS_COLUMNS cc ON cc.CONSTRAINT_NAME = c.CONSTRAINT_NAME " +
-                "WHERE c.TABLE_NAME = :tableName AND c.CONSTRAINT_TYPE = 'P' " +
-                "ORDER BY cc.POSITION",
-                connection);
-            command.BindByName = true;
-            command.Parameters.Add("tableName", OracleDbType.Varchar2).Value = tableName;
+            if (appliedSort.Count == 0) return;
 
-            using OracleDataReader reader = command.ExecuteReader();
-            while (reader.Read())
+            SortTerm sort = appliedSort[0];
+            foreach (DataGridViewColumn column in gridRows.Columns)
             {
-                columns.Add(reader.GetString(0));
+                if (string.Equals(
+                    column.DataPropertyName,
+                    sort.ColumnName,
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    column.HeaderCell.SortGlyphDirection = sort.Descending
+                        ? SortOrder.Descending
+                        : SortOrder.Ascending;
+                    return;
+                }
             }
-
-            return columns;
         }
 
-        private static List<string> LoadForeignKeyColumns(OracleConnection connection, string tableName)
+        private static (List<string> PrimaryKeyColumns, List<string> ForeignKeyColumns)
+            LoadKeyColumns(OracleConnection connection, string tableName)
         {
-            List<string> columns = new List<string>();
+            List<string> primaryKeyColumns = new List<string>();
+            List<string> foreignKeyColumns = new List<string>();
             using OracleCommand command = new OracleCommand(
-                "SELECT cc.COLUMN_NAME " +
+                "SELECT cc.COLUMN_NAME, c.CONSTRAINT_TYPE " +
                 "FROM USER_CONSTRAINTS c " +
                 "JOIN USER_CONS_COLUMNS cc ON cc.CONSTRAINT_NAME = c.CONSTRAINT_NAME " +
-                "WHERE c.TABLE_NAME = :tableName AND c.CONSTRAINT_TYPE = 'R'",
+                "WHERE c.TABLE_NAME = :tableName AND c.CONSTRAINT_TYPE IN ('P', 'R') " +
+                "ORDER BY CASE c.CONSTRAINT_TYPE WHEN 'P' THEN 0 ELSE 1 END, cc.POSITION",
                 connection);
             command.BindByName = true;
             command.Parameters.Add("tableName", OracleDbType.Varchar2).Value = tableName;
@@ -556,15 +887,75 @@ namespace Oraclover
             using OracleDataReader reader = command.ExecuteReader();
             while (reader.Read())
             {
+                List<string> columns = reader.GetString(1) == "P"
+                    ? primaryKeyColumns
+                    : foreignKeyColumns;
                 columns.Add(reader.GetString(0));
             }
 
-            return columns;
+            return (primaryKeyColumns, foreignKeyColumns);
         }
 
         private void TabTableView_SelectedIndexChanged(object? sender, EventArgs e)
         {
             _ = LoadSelectedMetadataAsync();
+        }
+
+        private async Task LoadExactTableRowCountAsync(
+            string tableName,
+            string whereFilter,
+            int requestVersion)
+        {
+            try
+            {
+                long totalRows = await Task.Run(() =>
+                {
+                    using OracleConnection connection = new OracleConnection(connectionString);
+                    connection.Open();
+                    string whereClause = whereFilter.Length == 0
+                        ? ""
+                        : $" WHERE {whereFilter}";
+                    using OracleCommand command = new OracleCommand(
+                        $"SELECT COUNT(*) FROM {QuoteIdentifier(tableName)}{whereClause}",
+                        connection);
+                    using OracleDataReader reader = command.ExecuteReader();
+                    if (!reader.Read())
+                    {
+                        throw new InvalidOperationException(
+                            "The row-count query returned no result.");
+                    }
+                    return reader.GetInt64(0);
+                });
+
+                if (!IsCurrentTableRequest(tableName, requestVersion)) return;
+                exactTableRowCount = totalRows;
+            }
+            catch (Exception ex)
+            {
+                if (!IsCurrentTableRequest(tableName, requestVersion)) return;
+
+                MessageBox.Show(
+                    $"The first {MaximumLoadedRows} rows loaded, but the exact table row count " +
+                        $"could not be retrieved: {ex.Message}",
+                    "Row count unavailable",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+            finally
+            {
+                if (IsCurrentTableRequest(tableName, requestVersion))
+                {
+                    totalRowCountPending = false;
+                    UpdateTableInfo();
+                }
+            }
+        }
+
+        private bool IsCurrentTableRequest(string tableName, int requestVersion)
+        {
+            return !IsDisposed && !Disposing &&
+                requestVersion == metadataRequestVersion &&
+                string.Equals(currentTableName, tableName, StringComparison.Ordinal);
         }
 
         private async Task LoadSelectedMetadataAsync()
@@ -967,38 +1358,68 @@ namespace Oraclover
         {
             if (currentTable == null) return;
 
-            currentTable.DefaultView.RowFilter = BuildCombinedRowFilter(
-                currentTable, txtRowFilter.Text.Trim(), appliedWhereFilter);
+            currentTable.DefaultView.RowFilter = BuildRowFilter(
+                currentTable, txtRowFilter.Text.Trim());
             UpdateTableInfo();
         }
 
-        private void BtnApplyWhere_Click(object? sender, EventArgs e)
+        private async void GridRows_ColumnHeaderMouseClick(
+            object? sender,
+            DataGridViewCellMouseEventArgs e)
         {
-            if (currentTable == null) return;
+            if (currentTable == null || currentTableName == null ||
+                e.ColumnIndex < 0 || e.ColumnIndex >= gridRows.Columns.Count)
+            {
+                return;
+            }
+
+            DataGridViewColumn column = gridRows.Columns[e.ColumnIndex];
+            string columnName = column.DataPropertyName;
+            if (string.IsNullOrEmpty(columnName) ||
+                string.Equals(columnName, currentRowIdColumnName, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            bool descending = appliedSort.Count > 0 &&
+                string.Equals(
+                    appliedSort[0].ColumnName,
+                    columnName,
+                    StringComparison.OrdinalIgnoreCase) &&
+                !appliedSort[0].Descending;
+            if (!ConfirmDiscardStagedChanges("Sorting the table"))
+            {
+                return;
+            }
+
+            await LoadTableAsync(
+                currentTableName,
+                preserveFilters: true,
+                requestedSort: new List<SortTerm>
+                {
+                    new SortTerm(columnName, descending)
+                });
+        }
+
+        private async void BtnApplyWhere_Click(object? sender, EventArgs e)
+        {
+            if (currentTable == null || currentTableName == null) return;
 
             try
             {
-                (string Filter, string Sort) expression =
+                (string Filter, List<SortTerm> Sort) expression =
                     ParseWhereAndOrder(txtWhereFilter.Text, currentTable);
-                DataView view = currentTable.DefaultView;
-                string previousFilter = view.RowFilter ?? "";
-                string previousSort = view.Sort ?? "";
-                try
+                if (!ConfirmDiscardStagedChanges("Applying the database filter or sort"))
                 {
-                    view.Sort = expression.Sort;
-                    view.RowFilter = BuildCombinedRowFilter(
-                        currentTable, txtRowFilter.Text.Trim(), expression.Filter);
-                }
-                catch
-                {
-                    view.RowFilter = previousFilter;
-                    view.Sort = previousSort;
-                    throw;
+                    return;
                 }
 
-                appliedWhereFilter = expression.Filter;
-                appliedSort = expression.Sort;
-                UpdateTableInfo();
+                await LoadTableAsync(
+                    currentTableName,
+                    preserveFilters: true,
+                    requestedWhereFilter: expression.Filter,
+                    requestedSort: expression.Sort,
+                    requestedWhereText: txtWhereFilter.Text);
             }
             catch (Exception ex)
             {
@@ -1007,12 +1428,12 @@ namespace Oraclover
             }
         }
 
-        private static (string Filter, string Sort) ParseWhereAndOrder(
+        private static (string Filter, List<SortTerm> Sort) ParseWhereAndOrder(
             string input,
             DataTable table)
         {
             string expression = input.Trim();
-            if (expression.Length == 0) return ("", "");
+            if (expression.Length == 0) return ("", new List<SortTerm>());
             if (expression.Contains(';'))
             {
                 throw new FormatException("Semicolons are not allowed in this field.");
@@ -1041,16 +1462,16 @@ namespace Oraclover
                 throw new FormatException("Enter at least one column after ORDER BY.");
             }
 
-            string sort = NormalizeOrderBy(orderBy, table);
+            List<SortTerm> sort = NormalizeOrderBy(orderBy, table);
             return (filter, sort);
         }
 
-        private static string NormalizeOrderBy(string orderBy, DataTable table)
+        private static List<SortTerm> NormalizeOrderBy(string orderBy, DataTable table)
         {
-            if (orderBy.Length == 0) return "";
+            if (orderBy.Length == 0) return new List<SortTerm>();
 
             string[] terms = orderBy.Split(',');
-            List<string> sortTerms = new List<string>(terms.Length);
+            List<SortTerm> sortTerms = new List<SortTerm>(terms.Length);
             foreach (string term in terms)
             {
                 string[] parts = term.Split(
@@ -1091,13 +1512,10 @@ namespace Oraclover
                         $"Column '{parts[0]}' is not present in the loaded table.");
                 }
 
-                string escapedColumn = column.ColumnName
-                    .Replace("\\", "\\\\", StringComparison.Ordinal)
-                    .Replace("]", "\\]", StringComparison.Ordinal);
-                sortTerms.Add($"[{escapedColumn}] {direction}");
+                sortTerms.Add(new SortTerm(column.ColumnName, direction == "DESC"));
             }
 
-            return string.Join(", ", sortTerms);
+            return sortTerms;
         }
 
         private static bool IsSimpleColumnIdentifier(string value)
@@ -1226,18 +1644,6 @@ namespace Oraclover
             return char.IsLetterOrDigit(character) || character is '_' or '$' or '#';
         }
 
-        private string BuildCombinedRowFilter(
-            DataTable table,
-            string textFilter,
-            string whereFilter)
-        {
-            List<string> expressions = new List<string>();
-            string textExpression = BuildRowFilter(table, textFilter);
-            if (textExpression.Length > 0) expressions.Add($"({textExpression})");
-            if (whereFilter.Length > 0) expressions.Add($"({whereFilter})");
-            return string.Join(" AND ", expressions);
-        }
-
         private string BuildRowFilter(DataTable table, string searchText)
         {
             if (searchText.Length == 0) return "";
@@ -1358,6 +1764,32 @@ namespace Oraclover
             return currentTable?.GetChanges(DataRowState.Modified) != null;
         }
 
+        private bool ConfirmDiscardStagedChanges(string operation)
+        {
+            if (!gridRows.EndEdit())
+            {
+                MessageBox.Show(
+                    "Correct or roll back the invalid cell value before continuing.",
+                    "Cannot continue",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return false;
+            }
+
+            if (currentTable?.GetChanges(DataRowState.Modified) == null)
+            {
+                return true;
+            }
+
+            return MessageBox.Show(
+                this,
+                $"{operation} will discard staged edits. Continue?",
+                "Discard staged edits",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        }
+
         private void UpdateActionButtons()
         {
             UpdateTableInfo();
@@ -1373,7 +1805,7 @@ namespace Oraclover
             if (currentTable == null || currentTableName == null)
             {
                 lblTableInfo.Text = "Select a table to view its columns and rows.";
-                lblTableSummary.Text = "Select a table to inspect its data and metadata.";
+                lblTableSummary.Text = $"Connected as {connectionIdentity}";
                 btnRefreshTable.Enabled = false;
                 btnExportCsv.Enabled = false;
                 btnApplyWhere.Enabled = false;
@@ -1384,9 +1816,30 @@ namespace Oraclover
                 (currentRowIdColumnName == null ? 0 : 1);
             int visibleRows = currentTable.DefaultView.Count;
             int totalRows = currentTable.Rows.Count;
-            string rowCount = visibleRows == totalRows
-                ? $"{totalRows} rows"
-                : $"{visibleRows} of {totalRows} rows";
+            string rowCount;
+            if (hasMoreRows)
+            {
+                string loadedRows = visibleRows == totalRows
+                    ? $"First {totalRows:N0} rows"
+                    : $"{visibleRows:N0} visible in first {totalRows:N0} loaded";
+                string totalCount = exactTableRowCount.HasValue
+                    ? $"{exactTableRowCount.Value:N0} " +
+                        (appliedWhereFilter.Length > 0 ? "matching rows" : "total rows")
+                    : totalRowCountPending
+                        ? $"more than {totalRows:N0} " +
+                            (appliedWhereFilter.Length > 0 ? "matching" : "total") +
+                            " rows; counting..."
+                        : $"more than {totalRows:N0} " +
+                            (appliedWhereFilter.Length > 0 ? "matching" : "total") +
+                            " rows; exact count unavailable";
+                rowCount = $"{loadedRows}; {totalCount}";
+            }
+            else
+            {
+                rowCount = visibleRows == totalRows
+                    ? $"{totalRows:N0} rows"
+                    : $"{visibleRows:N0} of {totalRows:N0} rows";
+            }
             string editStatus = currentPrimaryKeyColumns.Count > 0
                 ? ""
                 : editingWithoutPrimaryKey
@@ -1394,11 +1847,11 @@ namespace Oraclover
                     : currentRowIdColumnName != null
                         ? " (read-only: no primary key; editing by ROWID is available)"
                         : " (read-only: no primary key or usable ROWID)";
-            lblTableInfo.Text =
-                $"{currentTableName} — {columnCount} columns, {rowCount}{editStatus}";
             bool changesPending = currentTable.GetChanges(DataRowState.Modified) != null;
-            lblTableSummary.Text =
-                $"Selected table: {currentTableName} | {columnCount} columns | {rowCount}" +
+            lblTableInfo.Text =
+                $"{currentTableName} — {columnCount} columns, {rowCount}{editStatus}" +
+                (changesPending ? " | staged edits not committed" : "");
+            lblTableSummary.Text = $"Connected as {connectionIdentity}" +
                 (changesPending ? " | staged edits not committed" : "");
             btnRefreshTable.Enabled = true;
             btnExportCsv.Enabled = true;
@@ -1430,7 +1883,11 @@ namespace Oraclover
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2);
-            if (result != DialogResult.Yes) e.Cancel = true;
+            if (result != DialogResult.Yes)
+            {
+                ReturnToLogin = false;
+                e.Cancel = true;
+            }
         }
 
         private static string QuoteIdentifier(string identifier)
