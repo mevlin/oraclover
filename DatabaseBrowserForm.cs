@@ -28,6 +28,7 @@ namespace Oraclover
         private List<string> currentForeignKeyColumns = new List<string>();
         private string? currentRowIdColumnName;
         private string appliedWhereFilter = "";
+        private string appliedSort = "";
         private int metadataRequestVersion;
         private bool editingWithoutPrimaryKey;
         private bool isConnected;
@@ -384,6 +385,7 @@ namespace Oraclover
             string previousTextFilter = preserveFilters ? txtRowFilter.Text : "";
             string previousWhereText = preserveFilters ? txtWhereFilter.Text : "";
             string previousWhereFilter = preserveFilters ? appliedWhereFilter : "";
+            string previousSort = preserveFilters ? appliedSort : "";
 
             bool tablesWereEnabled = lstTables.Enabled;
             bool searchWasEnabled = txtSearch.Enabled;
@@ -460,7 +462,8 @@ namespace Oraclover
                     loaded.Table,
                     previousTextFilter,
                     previousWhereText,
-                    previousWhereFilter);
+                    previousWhereFilter,
+                    previousSort);
                 _ = LoadSelectedMetadataAsync();
             }
             catch (Exception ex)
@@ -488,14 +491,17 @@ namespace Oraclover
             DataTable table,
             string textFilter,
             string whereText,
-            string whereFilter)
+            string whereFilter,
+            string sort)
         {
             currentTable = table;
             appliedWhereFilter = whereFilter;
+            appliedSort = sort;
             txtRowFilter.Text = textFilter;
             txtWhereFilter.Text = whereText;
             table.DefaultView.RowFilter = BuildCombinedRowFilter(
                 table, textFilter, whereFilter);
+            table.DefaultView.Sort = sort;
             gridRows.DataSource = table;
             ApplyColumnStyles(currentPrimaryKeyColumns, currentForeignKeyColumns);
             if (currentRowIdColumnName != null)
@@ -972,33 +978,252 @@ namespace Oraclover
 
             try
             {
-                string condition = NormalizeWhereCondition(txtWhereFilter.Text);
-                currentTable.DefaultView.RowFilter = BuildCombinedRowFilter(
-                    currentTable, txtRowFilter.Text.Trim(), condition);
-                appliedWhereFilter = condition;
+                (string Filter, string Sort) expression =
+                    ParseWhereAndOrder(txtWhereFilter.Text, currentTable);
+                DataView view = currentTable.DefaultView;
+                string previousFilter = view.RowFilter ?? "";
+                string previousSort = view.Sort ?? "";
+                try
+                {
+                    view.Sort = expression.Sort;
+                    view.RowFilter = BuildCombinedRowFilter(
+                        currentTable, txtRowFilter.Text.Trim(), expression.Filter);
+                }
+                catch
+                {
+                    view.RowFilter = previousFilter;
+                    view.Sort = previousSort;
+                    throw;
+                }
+
+                appliedWhereFilter = expression.Filter;
+                appliedSort = expression.Sort;
                 UpdateTableInfo();
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Invalid WHERE condition: {ex.Message}", "Filter rows",
+                MessageBox.Show($"Invalid filter or ordering expression: {ex.Message}", "Filter rows",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
-        private static string NormalizeWhereCondition(string condition)
+        private static (string Filter, string Sort) ParseWhereAndOrder(
+            string input,
+            DataTable table)
         {
-            condition = condition.Trim();
-            if (condition.StartsWith("WHERE ", StringComparison.OrdinalIgnoreCase))
+            string expression = input.Trim();
+            if (expression.Length == 0) return ("", "");
+            if (expression.Contains(';'))
             {
-                condition = condition.Substring(6).Trim();
+                throw new FormatException("Semicolons are not allowed in this field.");
             }
 
-            if (condition.Contains(';'))
+            bool hasWhereKeyword = StartsWithKeyword(expression, "WHERE");
+            if (hasWhereKeyword)
             {
-                throw new FormatException("Enter a condition only; semicolons are not allowed.");
+                expression = expression.Substring("WHERE".Length).TrimStart();
             }
 
-            return condition;
+            int orderByIndex = FindOrderByClause(expression);
+            string filter = orderByIndex < 0
+                ? expression.Trim()
+                : expression.Substring(0, orderByIndex).Trim();
+            string orderBy = orderByIndex < 0
+                ? ""
+                : expression.Substring(GetOrderByTermsStart(expression, orderByIndex)).Trim();
+
+            if (hasWhereKeyword && filter.Length == 0)
+            {
+                throw new FormatException("Enter a condition after WHERE.");
+            }
+            if (orderByIndex >= 0 && orderBy.Length == 0)
+            {
+                throw new FormatException("Enter at least one column after ORDER BY.");
+            }
+
+            string sort = NormalizeOrderBy(orderBy, table);
+            return (filter, sort);
+        }
+
+        private static string NormalizeOrderBy(string orderBy, DataTable table)
+        {
+            if (orderBy.Length == 0) return "";
+
+            string[] terms = orderBy.Split(',');
+            List<string> sortTerms = new List<string>(terms.Length);
+            foreach (string term in terms)
+            {
+                string[] parts = term.Split(
+                    (char[]?)null, StringSplitOptions.RemoveEmptyEntries) ??
+                    Array.Empty<string>();
+                if (parts.Length is < 1 or > 2)
+                {
+                    throw new FormatException(
+                        "ORDER BY accepts column names with optional ASC or DESC directions.");
+                }
+
+                string direction = parts.Length == 1
+                    ? "ASC"
+                    : parts[1].ToUpperInvariant();
+                if (direction is not "ASC" and not "DESC" ||
+                    !IsSimpleColumnIdentifier(parts[0]))
+                {
+                    throw new FormatException(
+                        "ORDER BY accepts column names with optional ASC or DESC directions.");
+                }
+
+                DataColumn? column = null;
+                foreach (DataColumn candidate in table.Columns)
+                {
+                    if (string.Equals(
+                        candidate.ColumnName,
+                        parts[0],
+                        StringComparison.OrdinalIgnoreCase))
+                    {
+                        column = candidate;
+                        break;
+                    }
+                }
+
+                if (column == null)
+                {
+                    throw new FormatException(
+                        $"Column '{parts[0]}' is not present in the loaded table.");
+                }
+
+                string escapedColumn = column.ColumnName
+                    .Replace("\\", "\\\\", StringComparison.Ordinal)
+                    .Replace("]", "\\]", StringComparison.Ordinal);
+                sortTerms.Add($"[{escapedColumn}] {direction}");
+            }
+
+            return string.Join(", ", sortTerms);
+        }
+
+        private static bool IsSimpleColumnIdentifier(string value)
+        {
+            if (value.Length == 0 ||
+                !(char.IsLetter(value[0]) || value[0] is '_' or '$' or '#'))
+            {
+                return false;
+            }
+
+            for (int i = 1; i < value.Length; i++)
+            {
+                if (!(char.IsLetterOrDigit(value[i]) || value[i] is '_' or '$' or '#'))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static int FindOrderByClause(string expression)
+        {
+            bool inString = false;
+            bool inBracketedIdentifier = false;
+            for (int i = 0; i < expression.Length; i++)
+            {
+                char character = expression[i];
+                if (inString)
+                {
+                    if (character == '\'' &&
+                        i + 1 < expression.Length &&
+                        expression[i + 1] == '\'')
+                    {
+                        i++;
+                    }
+                    else if (character == '\'')
+                    {
+                        inString = false;
+                    }
+
+                    continue;
+                }
+
+                if (inBracketedIdentifier)
+                {
+                    if (character == '\\' && i + 1 < expression.Length)
+                    {
+                        i++;
+                    }
+                    else if (character == ']')
+                    {
+                        inBracketedIdentifier = false;
+                    }
+
+                    continue;
+                }
+
+                if (character == '\'')
+                {
+                    inString = true;
+                    continue;
+                }
+
+                if (character == '[')
+                {
+                    inBracketedIdentifier = true;
+                    continue;
+                }
+
+                if (MatchesKeywordAt(expression, i, "ORDER"))
+                {
+                    int byIndex = i + "ORDER".Length;
+                    if (byIndex >= expression.Length ||
+                        !char.IsWhiteSpace(expression[byIndex]))
+                    {
+                        continue;
+                    }
+
+                    while (byIndex < expression.Length &&
+                        char.IsWhiteSpace(expression[byIndex]))
+                    {
+                        byIndex++;
+                    }
+
+                    if (MatchesKeywordAt(expression, byIndex, "BY"))
+                    {
+                        return i;
+                    }
+                }
+            }
+
+            return -1;
+        }
+
+        private static int GetOrderByTermsStart(string expression, int orderByIndex)
+        {
+            int index = orderByIndex + "ORDER".Length;
+            while (index < expression.Length && char.IsWhiteSpace(expression[index])) index++;
+            index += "BY".Length;
+            while (index < expression.Length && char.IsWhiteSpace(expression[index])) index++;
+            return index;
+        }
+
+        private static bool StartsWithKeyword(string expression, string keyword)
+        {
+            return MatchesKeywordAt(expression, 0, keyword);
+        }
+
+        private static bool MatchesKeywordAt(string expression, int index, string keyword)
+        {
+            if (index < 0 || index + keyword.Length > expression.Length ||
+                !expression.AsSpan(index, keyword.Length).Equals(
+                    keyword.AsSpan(), StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            int end = index + keyword.Length;
+            return (index == 0 || !IsIdentifierCharacter(expression[index - 1])) &&
+                (end == expression.Length || !IsIdentifierCharacter(expression[end]));
+        }
+
+        private static bool IsIdentifierCharacter(char character)
+        {
+            return char.IsLetterOrDigit(character) || character is '_' or '$' or '#';
         }
 
         private string BuildCombinedRowFilter(

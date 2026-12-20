@@ -148,12 +148,14 @@ If TCPS is disabled, Oraclover warns that credentials and database traffic may b
 
 1. Select a table from the table list.
 2. Use the text filter to search text columns.
-3. Enter an Oracle-compatible row condition in the **WHERE** field and select **Apply**.
+3. Use the **WHERE / ORDER BY** field to filter or sort the loaded rows, then select **Apply**.
 4. Use **Refresh** to reload the table.
 5. Use **Export CSV** to save the currently displayed rows.
 6. Open **Columns**, **Constraints**, **Triggers**, **Indexes**, or **Details** to inspect table metadata.
 
 If a table has a primary key, primary-key columns are bold and italic in the grid and are not editable. If a table has no primary key, editing is read-only by default. An optional ROWID mode enables editing when the Oracle row is identifiable by ROWID.
+
+The **WHERE / ORDER BY** field works on the rows already loaded into the browser; it does not rerun a query on Oracle. Enter a row-filter expression alone, `ORDER BY TIME` to sort without adding a row filter, or combine them as `STATUS = 'OPEN' ORDER BY TIME DESC`. Sort by multiple columns with commas and optional `ASC` or `DESC` directions. The separate text-search filter remains active independently.
 
 ## SQL worksheet behavior
 

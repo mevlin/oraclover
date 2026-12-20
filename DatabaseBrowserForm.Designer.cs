@@ -176,13 +176,13 @@ namespace Oraclover
             lblWhere.AutoSize = true;
             lblWhere.Margin = new System.Windows.Forms.Padding(2, 7, 2, 2);
             lblWhere.Name = "lblWhere";
-            lblWhere.Size = new System.Drawing.Size(39, 15);
+            lblWhere.Size = new System.Drawing.Size(100, 15);
             lblWhere.TabIndex = 1;
-            lblWhere.Text = "WHERE";
+            lblWhere.Text = "WHERE / ORDER BY";
 
             txtWhereFilter.Margin = new System.Windows.Forms.Padding(2, 3, 5, 3);
             txtWhereFilter.Name = "txtWhereFilter";
-            txtWhereFilter.PlaceholderText = "ID > 1000 AND NAME LIKE '%TEST%'";
+            txtWhereFilter.PlaceholderText = "STATUS = 'OPEN' ORDER BY TIME DESC";
             txtWhereFilter.Size = new System.Drawing.Size(300, 23);
             txtWhereFilter.TabIndex = 2;
 
