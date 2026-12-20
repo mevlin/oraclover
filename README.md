@@ -66,9 +66,16 @@ The **Diagnostics** menu includes:
 
 ### Appearance and windows
 
-- Toggle between light and dark modes.
+- Choose a light or dark preset, or customize the application background, surfaces, text, accent, borders, and alternating grid rows.
+- Change the interface font family and size, and see changes in the live preview before applying.
+- Import and export reusable theme profile JSON files.
+- The applied theme is saved locally and restored on the next launch.
 - Open a separate browser window.
 - Open and manage multiple SQL worksheets and object browsers.
+
+Select **Theme...** on the login screen, or **Theme editor...** from the database browser menu. Adjust the settings and inspect the preview, then select **Apply theme** to use and save the profile. **Cancel** closes the editor without applying pending changes.
+
+Use **Save profile...** to export the current editor settings to an `.oraclover-theme.json` file. Use **Import profile...** to load a previously exported profile into the editor; apply it to make it active. Profiles include the selected font family and size, so the font must also be installed on the computer where the profile is imported. The currently applied profile is stored in `%APPDATA%\Oraclover\theme.json`.
 
 ## Requirements
 
@@ -116,8 +123,10 @@ Requirements:
 The project uses a framework-dependent, single-file publication for `win-x64`:
 
 ```powershell
-dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true
+dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=false
 ```
+
+The project enables single-file compression, which is not supported for framework-dependent publishing. The command-line override disables compression for this publish.
 
 The publish target creates:
 
@@ -168,7 +177,9 @@ The worksheet does not execute multiple statements or Oracle SQL scripts.
 | `DatabaseBrowserForm.cs` | Table browser, editing, filtering, and CSV export |
 | `SqlWorksheetForm.cs` | SQL execution and transaction controls |
 | `DatabaseObjectsForm.cs` | Read-only database object and source browser |
-| `ThemeManager.cs` | Light and dark theme styling |
+| `ThemeManager.cs` | Applies themes to application windows |
+| `ThemeProfile.cs` | Theme profile settings, validation, import, and persistence |
+| `ThemeEditorForm.cs` | Theme settings, live preview, and profile actions |
 | `Oraclover.csproj` | Target framework, versioning, dependencies, and publish behavior |
 
 ## Dependencies

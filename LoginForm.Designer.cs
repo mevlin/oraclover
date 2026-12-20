@@ -16,6 +16,7 @@ namespace Oraclover
         private System.Windows.Forms.CheckBox chkRequireTcps;
         private System.Windows.Forms.Button btnLogin;
         private System.Windows.Forms.Button btnCancel;
+        private System.Windows.Forms.Button btnTheme;
 
         protected override void Dispose(bool disposing)
         {
@@ -42,6 +43,7 @@ namespace Oraclover
             chkRequireTcps = new System.Windows.Forms.CheckBox();
             btnLogin = new System.Windows.Forms.Button();
             btnCancel = new System.Windows.Forms.Button();
+            btnTheme = new System.Windows.Forms.Button();
             SuspendLayout();
 
             // lblUsername
@@ -139,6 +141,13 @@ namespace Oraclover
             btnCancel.UseVisualStyleBackColor = true;
             btnCancel.Click += new System.EventHandler(btnCancel_Click);
 
+            btnTheme.Location = new System.Drawing.Point(25, 205);
+            btnTheme.Name = "btnTheme";
+            btnTheme.Size = new System.Drawing.Size(90, 25);
+            btnTheme.TabIndex = 8;
+            btnTheme.Text = "Theme...";
+            btnTheme.UseVisualStyleBackColor = true;
+
             // LoginForm
             AcceptButton = btnLogin;
             CancelButton = btnCancel;
@@ -162,6 +171,7 @@ namespace Oraclover
             Controls.Add(lblService);
             Controls.Add(txtService);
             Controls.Add(chkRequireTcps);
+            Controls.Add(btnTheme);
             Controls.Add(btnLogin);
             Controls.Add(btnCancel);
 

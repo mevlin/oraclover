@@ -16,6 +16,13 @@ namespace Oraclover
             txtPassword.UseSystemPasswordChar = true;
             AcceptButton = btnLogin;
             CancelButton = btnCancel;
+            ThemeManager.Apply(this, ThemeManager.CurrentProfile);
+            btnTheme.Click += (_, _) =>
+            {
+                using ThemeEditorForm editor = new ThemeEditorForm(ThemeManager.CurrentProfile);
+                editor.ShowDialog(this);
+                ThemeManager.Apply(this, ThemeManager.CurrentProfile);
+            };
         }
 
         private void btnLogin_Click(object sender, EventArgs e)

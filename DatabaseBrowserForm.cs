@@ -20,7 +20,6 @@ namespace Oraclover
         private readonly List<SqlWorksheetForm> openWorksheets = new List<SqlWorksheetForm>();
         private readonly List<DatabaseObjectsForm> openObjectBrowsers =
             new List<DatabaseObjectsForm>();
-        private ToolStripButton? themeToggleButton;
         private DataTable? currentTable;
         private string? currentTableName;
         private List<string> currentPrimaryKeyColumns = new List<string>();
@@ -28,10 +27,9 @@ namespace Oraclover
         private string? currentRowIdColumnName;
         private string appliedWhereFilter = "";
         private bool editingWithoutPrimaryKey;
-        private bool isDarkMode;
         private bool isConnected;
 
-        public DatabaseBrowserForm(string connectionString, bool startInDarkMode = false)
+        public DatabaseBrowserForm(string connectionString)
         {
             InitializeComponent();
             this.connectionString = connectionString;
@@ -74,8 +72,10 @@ namespace Oraclover
             gridRows.CellFormatting += GridRows_CellFormatting;
             tabTableView.DrawItem += TabTableView_DrawItem;
             FormClosing += DatabaseBrowserForm_FormClosing;
+            ThemeManager.ProfileChanged += ApplyThemeProfile;
+            Disposed += (_, _) => ThemeManager.ProfileChanged -= ApplyThemeProfile;
             UpdateTabHeaderFill();
-            if (startInDarkMode) SetDarkMode(true);
+            ApplyThemeProfile();
         }
 
         private void LayoutTableToolbar()
@@ -107,12 +107,10 @@ namespace Oraclover
             ToolStripMenuItem windowMenu = new ToolStripMenuItem("Window");
             ToolStripMenuItem newBrowserWindowItem =
                 new ToolStripMenuItem("New Browser Window");
-            ToolStripButton themeButton = new ToolStripButton("Dark mode")
+            ToolStripButton themeButton = new ToolStripButton("Theme editor...")
             {
-                Alignment = ToolStripItemAlignment.Right,
-                CheckOnClick = true
+                Alignment = ToolStripItemAlignment.Right
             };
-            themeToggleButton = themeButton;
 
             sqlWorksheetItem.Click += (_, _) =>
             {
@@ -122,23 +120,26 @@ namespace Oraclover
                 };
                 openWorksheets.Add(worksheet);
                 worksheet.FormClosed += (_, _) => openWorksheets.Remove(worksheet);
-                ThemeManager.Apply(worksheet, isDarkMode);
+                ThemeManager.Apply(worksheet, ThemeManager.CurrentProfile);
                 worksheet.Show(this);
             };
-            themeButton.Click += (_, _) => SetDarkMode(themeButton.Checked);
+            themeButton.Click += (_, _) =>
+            {
+                using ThemeEditorForm editor =
+                    new ThemeEditorForm(ThemeManager.CurrentProfile);
+                editor.ShowDialog(this);
+            };
             newBrowserWindowItem.Click += (_, _) =>
             {
-                DatabaseBrowserForm window =
-                    new DatabaseBrowserForm(connectionString, isDarkMode);
+                DatabaseBrowserForm window = new DatabaseBrowserForm(connectionString);
                 window.Show(this);
             };
             browseObjectsItem.Click += (_, _) =>
             {
                 DatabaseObjectsForm browser =
-                    new DatabaseObjectsForm(connectionString, isDarkMode, Icon);
+                    new DatabaseObjectsForm(connectionString, Icon);
                 openObjectBrowsers.Add(browser);
                 browser.FormClosed += (_, _) => openObjectBrowsers.Remove(browser);
-                ThemeManager.Apply(browser, isDarkMode);
                 browser.Show(this);
             };
             invalidObjectsItem.Click += (_, _) => ShowDiagnostic(
@@ -217,7 +218,7 @@ namespace Oraclover
                     DataSource = results
                 };
                 resultsWindow.Controls.Add(resultsGrid);
-                ThemeManager.Apply(resultsWindow, isDarkMode);
+                ThemeManager.Apply(resultsWindow, ThemeManager.CurrentProfile);
                 resultsWindow.ShowDialog(this);
             }
             catch (Exception ex)
@@ -244,32 +245,23 @@ namespace Oraclover
         private void UpdateConnectionStatus(bool isConnected)
         {
             lblStatus.BackColor = isConnected ? System.Drawing.Color.Green : System.Drawing.Color.Red;
-            lblStatus.ForeColor = isDarkMode
-                ? System.Drawing.Color.White
-                : System.Drawing.Color.Black;
+            lblStatus.ForeColor = ThemeManager.ParseColor(ThemeManager.CurrentProfile.Foreground);
             lblStatus.Text = isConnected ? "Connected" : "Disconnected";
         }
 
-        private void SetDarkMode(bool enabled)
+        private void ApplyThemeProfile()
         {
-            isDarkMode = enabled;
-            if (themeToggleButton != null)
-            {
-                themeToggleButton.Checked = enabled;
-                themeToggleButton.Text = enabled ? "Light mode" : "Dark mode";
-            }
-
-            ThemeManager.Apply(this, enabled);
+            ThemeManager.Apply(this, ThemeManager.CurrentProfile);
             UpdateConnectionStatus(isConnected);
             tabTableView.Invalidate();
             UpdateTabHeaderFill();
             foreach (SqlWorksheetForm worksheet in openWorksheets)
             {
-                ThemeManager.Apply(worksheet, enabled);
+                ThemeManager.Apply(worksheet, ThemeManager.CurrentProfile);
             }
             foreach (DatabaseObjectsForm browser in openObjectBrowsers)
             {
-                ThemeManager.Apply(browser, enabled);
+                ThemeManager.Apply(browser, ThemeManager.CurrentProfile);
             }
         }
 
@@ -278,17 +270,14 @@ namespace Oraclover
             if (e.Index < 0 || e.Index >= tabTableView.TabPages.Count) return;
 
             bool selected = (e.State & DrawItemState.Selected) != 0;
-            Color background = isDarkMode
-                ? selected ? Color.FromArgb(55, 55, 58) : Color.FromArgb(40, 40, 42)
-                : selected ? SystemColors.Window : Color.FromArgb(230, 230, 230);
-            Color foreground = isDarkMode
-                ? Color.FromArgb(230, 230, 230)
-                : SystemColors.ControlText;
+            ThemeProfile profile = ThemeManager.CurrentProfile;
+            Color background = ThemeManager.ParseColor(
+                selected ? profile.Surface : profile.Background);
+            Color foreground = ThemeManager.ParseColor(profile.Foreground);
+            Color border = ThemeManager.ParseColor(profile.Border);
 
             using SolidBrush backgroundBrush = new SolidBrush(background);
-            using Pen borderPen = new Pen(isDarkMode
-                ? Color.FromArgb(70, 70, 74)
-                : SystemColors.ControlDark);
+            using Pen borderPen = new Pen(border);
             e.Graphics.FillRectangle(backgroundBrush, e.Bounds);
             e.Graphics.DrawRectangle(borderPen,
                 e.Bounds.X, e.Bounds.Y, e.Bounds.Width - 1, e.Bounds.Height - 1);
@@ -326,9 +315,8 @@ namespace Oraclover
                 tabTableView.Top + lastTab.Top,
                 width,
                 lastTab.Height);
-            tabHeaderFill.BackColor = isDarkMode
-                ? Color.FromArgb(30, 30, 30)
-                : SystemColors.Control;
+            tabHeaderFill.BackColor = ThemeManager.ParseColor(
+                ThemeManager.CurrentProfile.Background);
             tabHeaderFill.Visible = true;
             tabHeaderFill.BringToFront();
         }
@@ -1046,7 +1034,8 @@ namespace Oraclover
         {
             if ((e.Value == null || e.Value == DBNull.Value) && e.CellStyle != null)
             {
-                e.CellStyle.ForeColor = isDarkMode
+                e.CellStyle.ForeColor = ThemeManager.ParseColor(
+                    ThemeManager.CurrentProfile.Background).GetBrightness() < 0.5F
                     ? Color.FromArgb(130, 130, 130)
                     : SystemColors.GrayText;
             }

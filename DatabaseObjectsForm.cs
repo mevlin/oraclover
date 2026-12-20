@@ -46,7 +46,7 @@ namespace Oraclover
         private DataTable objects = new DataTable();
         private int sourceRequestVersion;
 
-        public DatabaseObjectsForm(string connectionString, bool darkMode, Icon? icon)
+        public DatabaseObjectsForm(string connectionString, Icon? icon)
         {
             this.connectionString = connectionString;
             Text = "Database Objects (Read-only)";
@@ -151,7 +151,7 @@ namespace Oraclover
             typeFilter.SelectedIndexChanged += (_, _) => ApplyTypeFilter();
             objectsGrid.SelectionChanged += async (_, _) => await LoadSelectedDefinitionAsync();
             Shown += async (_, _) => await LoadObjectsAsync();
-            ThemeManager.Apply(this, darkMode);
+            ThemeManager.Apply(this, ThemeManager.CurrentProfile);
         }
 
         private async Task LoadObjectsAsync()

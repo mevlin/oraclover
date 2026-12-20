@@ -6,97 +6,123 @@ namespace Oraclover
 {
     internal static class ThemeManager
     {
-        private static readonly Color DarkBackground = Color.FromArgb(30, 30, 30);
-        private static readonly Color DarkSurface = Color.FromArgb(45, 45, 48);
-        private static readonly Color DarkAlternate = Color.FromArgb(38, 38, 40);
-        private static readonly Color DarkForeground = Color.FromArgb(230, 230, 230);
-        private static readonly Color DarkBorder = Color.FromArgb(70, 70, 74);
-        private static readonly Color DarkSelection = Color.FromArgb(55, 85, 125);
+        private static ThemeProfile currentProfile = ThemeProfile.CreateLight();
 
-        public static void Apply(Control root, bool darkMode)
+        public static event System.Action? ProfileChanged;
+
+        public static ThemeProfile CurrentProfile => currentProfile;
+
+        public static void SetProfile(ThemeProfile profile)
         {
-            Color background = darkMode ? DarkBackground : SystemColors.Control;
-            Color surface = darkMode ? DarkSurface : SystemColors.Window;
-            Color foreground = darkMode ? DarkForeground : SystemColors.ControlText;
+            currentProfile = profile.Copy();
+            ProfileChanged?.Invoke();
+        }
+
+        public static void Apply(Control root, ThemeProfile profile)
+        {
+            Font font = new Font(profile.FontFamily, profile.FontSize);
+            Apply(root, profile, font);
+        }
+
+        private static void Apply(Control root, ThemeProfile profile, Font font)
+        {
+            Color background = ParseColor(profile.Background);
+            Color surface = ParseColor(profile.Surface);
+            Color foreground = ParseColor(profile.Foreground);
+            Color accent = ParseColor(profile.Accent);
+            Color border = ParseColor(profile.Border);
+            Color alternate = ParseColor(profile.AlternateRow);
+
             root.BackColor = background;
             root.ForeColor = foreground;
+            root.Font = font;
 
             if (root is DataGridView grid)
             {
                 grid.BackgroundColor = background;
-                grid.GridColor = darkMode ? DarkBorder : SystemColors.ControlDark;
+                grid.GridColor = border;
                 grid.EnableHeadersVisualStyles = false;
                 grid.DefaultCellStyle.BackColor = surface;
                 grid.DefaultCellStyle.ForeColor = foreground;
-                grid.DefaultCellStyle.SelectionBackColor =
-                    darkMode ? DarkSelection : SystemColors.Highlight;
-                grid.DefaultCellStyle.SelectionForeColor =
-                    darkMode ? DarkForeground : SystemColors.HighlightText;
+                grid.DefaultCellStyle.SelectionBackColor = accent;
+                grid.DefaultCellStyle.SelectionForeColor = foreground;
+                grid.DefaultCellStyle.Font = font;
                 grid.RowsDefaultCellStyle.BackColor = surface;
                 grid.RowsDefaultCellStyle.ForeColor = foreground;
-                grid.RowsDefaultCellStyle.SelectionBackColor =
-                    darkMode ? DarkSelection : SystemColors.Highlight;
-                grid.RowsDefaultCellStyle.SelectionForeColor =
-                    darkMode ? DarkForeground : SystemColors.HighlightText;
-                grid.AlternatingRowsDefaultCellStyle.BackColor =
-                    darkMode ? DarkAlternate : Color.FromArgb(245, 245, 245);
+                grid.RowsDefaultCellStyle.SelectionBackColor = accent;
+                grid.RowsDefaultCellStyle.SelectionForeColor = foreground;
+                grid.AlternatingRowsDefaultCellStyle.BackColor = alternate;
                 grid.AlternatingRowsDefaultCellStyle.ForeColor = foreground;
                 grid.ColumnHeadersDefaultCellStyle.BackColor = background;
                 grid.ColumnHeadersDefaultCellStyle.ForeColor = foreground;
+                grid.ColumnHeadersDefaultCellStyle.Font = new Font(font, FontStyle.Bold);
                 grid.RowHeadersDefaultCellStyle.BackColor = background;
                 grid.RowHeadersDefaultCellStyle.ForeColor = foreground;
+                grid.RowHeadersDefaultCellStyle.SelectionBackColor = accent;
             }
             else if (root is Button button)
             {
                 button.UseVisualStyleBackColor = false;
                 button.FlatStyle = FlatStyle.Flat;
-                button.BackColor = darkMode ? DarkSurface : SystemColors.Control;
+                button.BackColor = surface;
                 button.ForeColor = foreground;
-                button.FlatAppearance.BorderColor =
-                    darkMode ? DarkBorder : SystemColors.ControlDark;
+                button.FlatAppearance.BorderColor = border;
+                button.FlatAppearance.MouseOverBackColor = accent;
             }
             else if (root is TextBoxBase textBox)
             {
                 textBox.BackColor = surface;
                 textBox.ForeColor = foreground;
-                ApplyNativeTheme(textBox, darkMode);
+                ApplyNativeTheme(textBox, profile);
             }
             else if (root is ListBox listBox)
             {
                 listBox.BackColor = surface;
                 listBox.ForeColor = foreground;
-                ApplyNativeTheme(listBox, darkMode);
+                ApplyNativeTheme(listBox, profile);
+            }
+            else if (root is ComboBox comboBox)
+            {
+                comboBox.BackColor = surface;
+                comboBox.ForeColor = foreground;
+                ApplyNativeTheme(comboBox, profile);
             }
             else if (root is SplitContainer splitContainer)
             {
                 splitContainer.Panel1.BackColor = background;
                 splitContainer.Panel2.BackColor = background;
             }
+            else if (root is TabPage)
+            {
+                root.BackColor = surface;
+            }
 
             if (root is DataGridView)
             {
-                ApplyNativeTheme(root, darkMode);
+                ApplyNativeTheme(root, profile);
             }
 
             if (root is ToolStrip toolStrip)
             {
-                toolStrip.BackColor = darkMode ? DarkSurface : SystemColors.Control;
+                toolStrip.BackColor = surface;
                 toolStrip.ForeColor = foreground;
                 toolStrip.Renderer = new ToolStripProfessionalRenderer(
-                    new ThemeColorTable(darkMode));
-                ApplyToolStripItems(toolStrip.Items, darkMode);
+                    new ThemeColorTable(profile));
+                ApplyToolStripItems(toolStrip.Items, profile);
             }
 
             foreach (Control child in root.Controls)
             {
-                Apply(child, darkMode);
+                Apply(child, profile, font);
             }
         }
 
-        private static void ApplyToolStripItems(ToolStripItemCollection items, bool darkMode)
+        private static void ApplyToolStripItems(
+            ToolStripItemCollection items,
+            ThemeProfile profile)
         {
-            Color background = darkMode ? DarkSurface : SystemColors.Control;
-            Color foreground = darkMode ? DarkForeground : SystemColors.ControlText;
+            Color background = ParseColor(profile.Surface);
+            Color foreground = ParseColor(profile.Foreground);
             foreach (ToolStripItem item in items)
             {
                 item.BackColor = background;
@@ -106,19 +132,21 @@ namespace Oraclover
                     dropDownItem.DropDown.BackColor = background;
                     dropDownItem.DropDown.ForeColor = foreground;
                     dropDownItem.DropDown.Renderer = new ToolStripProfessionalRenderer(
-                        new ThemeColorTable(darkMode));
-                    ApplyToolStripItems(dropDownItem.DropDownItems, darkMode);
+                        new ThemeColorTable(profile));
+                    ApplyToolStripItems(dropDownItem.DropDownItems, profile);
                 }
             }
         }
 
-        private static void ApplyNativeTheme(Control control, bool darkMode)
+        private static void ApplyNativeTheme(Control control, ThemeProfile profile)
         {
-            control.Tag = darkMode;
+            Color background = ParseColor(profile.Background);
+            control.Tag = background.GetBrightness() < 0.5F;
             control.HandleCreated -= NativeThemeHandleCreated;
             control.HandleCreated += NativeThemeHandleCreated;
             if (control.IsHandleCreated)
             {
+                bool darkMode = control.Tag is true;
                 SetWindowTheme(control.Handle, darkMode ? "DarkMode_Explorer" : null, null);
             }
         }
@@ -137,43 +165,51 @@ namespace Oraclover
             string? applicationName,
             string? subIdList);
 
+        internal static Color ParseColor(string value)
+        {
+            return Color.FromArgb(
+                Convert.ToInt32(value.Substring(1, 2), 16),
+                Convert.ToInt32(value.Substring(3, 2), 16),
+                Convert.ToInt32(value.Substring(5, 2), 16));
+        }
+
         private sealed class ThemeColorTable : ProfessionalColorTable
         {
-            private readonly bool darkMode;
+            private readonly ThemeProfile profile;
 
-            public ThemeColorTable(bool darkMode)
+            public ThemeColorTable(ThemeProfile profile)
             {
-                this.darkMode = darkMode;
+                this.profile = profile;
             }
 
             public override Color ToolStripDropDownBackground =>
-                darkMode ? DarkSurface : base.ToolStripDropDownBackground;
+                ParseColor(profile.Surface);
             public override Color MenuItemBorder =>
-                darkMode ? DarkBorder : base.MenuItemBorder;
+                ParseColor(profile.Border);
             public override Color MenuItemSelected =>
-                darkMode ? DarkSelection : base.MenuItemSelected;
+                ParseColor(profile.Accent);
             public override Color ToolStripBorder =>
-                darkMode ? DarkBorder : base.ToolStripBorder;
+                ParseColor(profile.Border);
             public override Color ToolStripGradientBegin =>
-                darkMode ? DarkSurface : base.ToolStripGradientBegin;
+                ParseColor(profile.Surface);
             public override Color ToolStripGradientMiddle =>
-                darkMode ? DarkSurface : base.ToolStripGradientMiddle;
+                ParseColor(profile.Surface);
             public override Color ToolStripGradientEnd =>
-                darkMode ? DarkSurface : base.ToolStripGradientEnd;
+                ParseColor(profile.Surface);
             public override Color MenuItemSelectedGradientBegin =>
-                darkMode ? DarkSelection : base.MenuItemSelectedGradientBegin;
+                ParseColor(profile.Accent);
             public override Color MenuItemSelectedGradientEnd =>
-                darkMode ? DarkSelection : base.MenuItemSelectedGradientEnd;
+                ParseColor(profile.Accent);
             public override Color MenuItemPressedGradientBegin =>
-                darkMode ? DarkSelection : base.MenuItemPressedGradientBegin;
+                ParseColor(profile.Accent);
             public override Color MenuItemPressedGradientEnd =>
-                darkMode ? DarkSelection : base.MenuItemPressedGradientEnd;
+                ParseColor(profile.Accent);
             public override Color ImageMarginGradientBegin =>
-                darkMode ? DarkSurface : base.ImageMarginGradientBegin;
+                ParseColor(profile.Surface);
             public override Color ImageMarginGradientMiddle =>
-                darkMode ? DarkSurface : base.ImageMarginGradientMiddle;
+                ParseColor(profile.Surface);
             public override Color ImageMarginGradientEnd =>
-                darkMode ? DarkSurface : base.ImageMarginGradientEnd;
+                ParseColor(profile.Surface);
         }
     }
 }

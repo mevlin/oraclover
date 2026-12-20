@@ -12,6 +12,22 @@ static class Program
         // see https://aka.ms/applicationconfiguration.
         ApplicationConfiguration.Initialize();
 
+        ThemeProfile themeProfile;
+        try
+        {
+            themeProfile = ThemeProfileStore.LoadDefault();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                $"Unable to load the saved theme profile. The default theme will be used.{Environment.NewLine}{ex.Message}",
+                "Theme profile",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+            themeProfile = ThemeProfile.CreateLight();
+        }
+        ThemeManager.SetProfile(themeProfile);
+
         using LoginForm loginForm = new LoginForm();
 
         if (loginForm.ShowDialog() == DialogResult.OK)
