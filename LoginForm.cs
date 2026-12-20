@@ -19,6 +19,7 @@ namespace Oraclover
             txtPassword.UseSystemPasswordChar = true;
             AcceptButton = btnLogin;
             CancelButton = btnCancel;
+            btnTheme.Visible = ThemeManager.ThemeEditorEnabled;
             ThemeManager.Apply(this, ThemeManager.CurrentProfile);
             btnTheme.Click += (_, _) =>
             {

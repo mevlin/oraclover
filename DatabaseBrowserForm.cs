@@ -18,11 +18,15 @@ namespace Oraclover
         private const int OracleFetchSizeBytes = 4 * 1024 * 1024;
         private const int MaximumLoadedRows = 500;
         private sealed record SortTerm(string ColumnName, bool Descending);
+        private sealed record TableListEntry(
+            string TableName,
+            long? EstimatedRowCount,
+            long AllocatedBytes);
 
         private readonly string connectionString;
         private readonly bool usesTcps;
         private readonly string connectionIdentity;
-        private readonly List<string> allTables = new List<string>();
+        private readonly List<TableListEntry> allTables = new List<TableListEntry>();
         private readonly List<SqlWorksheetForm> openWorksheets = new List<SqlWorksheetForm>();
         private readonly List<DatabaseObjectsForm> openObjectBrowsers =
             new List<DatabaseObjectsForm>();
@@ -56,6 +60,8 @@ namespace Oraclover
             this.connectionString = connectionString;
             this.usesTcps = usesTcps;
             this.connectionIdentity = connectionIdentity;
+            lstTables.DrawMode = DrawMode.OwnerDrawFixed;
+            lstTables.DrawItem += LstTables_DrawItem;
             lblTableSummary.Text = $"Connected as {connectionIdentity}";
             InitializeCellContextMenu();
             InitializeDiagnosticsMenu();
@@ -345,7 +351,8 @@ namespace Oraclover
                 new ToolStripMenuItem("New Browser Window");
             ToolStripButton themeButton = new ToolStripButton("Theme editor...")
             {
-                Alignment = ToolStripItemAlignment.Right
+                Alignment = ToolStripItemAlignment.Right,
+                Visible = ThemeManager.ThemeEditorEnabled
             };
             ToolStripButton disconnectButton = new ToolStripButton("Disconnect")
             {
@@ -530,6 +537,7 @@ namespace Oraclover
         private void ApplyThemeProfile()
         {
             ThemeManager.Apply(this, ThemeManager.CurrentProfile);
+            lstTables.ItemHeight = Math.Max(36, lstTables.Font.Height * 2 + 8);
             UpdateConnectionStatus(isConnected);
             tabTableView.Invalidate();
             UpdateTabHeaderFill();
@@ -609,13 +617,36 @@ namespace Oraclover
                 using OracleConnection connection = new OracleConnection(connectionString);
                 connection.Open();
                 using OracleCommand command = new OracleCommand(
-                    "SELECT TABLE_NAME FROM USER_TABLES ORDER BY TABLE_NAME", connection);
+                    "WITH table_segments AS (" +
+                    "SELECT SEGMENT_NAME AS TABLE_NAME, SUM(BYTES) AS ALLOCATED_BYTES " +
+                    "FROM USER_SEGMENTS WHERE SEGMENT_TYPE IN " +
+                    "('TABLE', 'TABLE PARTITION', 'TABLE SUBPARTITION') " +
+                    "GROUP BY SEGMENT_NAME), " +
+                    "lob_segments AS (" +
+                    "SELECT l.TABLE_NAME, SUM(s.BYTES) AS ALLOCATED_BYTES " +
+                    "FROM USER_LOBS l JOIN USER_SEGMENTS s " +
+                    "ON s.SEGMENT_NAME IN (l.SEGMENT_NAME, l.INDEX_NAME) " +
+                    "GROUP BY l.TABLE_NAME), " +
+                    "all_segments AS (" +
+                    "SELECT TABLE_NAME, ALLOCATED_BYTES FROM table_segments " +
+                    "UNION ALL SELECT TABLE_NAME, ALLOCATED_BYTES FROM lob_segments) " +
+                    "SELECT t.TABLE_NAME, t.NUM_ROWS, NVL(SUM(s.ALLOCATED_BYTES), 0) " +
+                    "FROM USER_TABLES t LEFT JOIN all_segments s " +
+                    "ON s.TABLE_NAME = t.TABLE_NAME " +
+                    "GROUP BY t.TABLE_NAME, t.NUM_ROWS ORDER BY t.TABLE_NAME",
+                    connection);
                 using OracleDataReader reader = command.ExecuteReader();
                 while (reader.Read())
                 {
                     string tableName = reader.GetString(0);
-                    allTables.Add(tableName);
-                    lstTables.Items.Add(tableName);
+                    long? estimatedRowCount = reader.IsDBNull(1)
+                        ? null
+                        : reader.GetInt64(1);
+                    long allocatedBytes = reader.GetInt64(2);
+                    TableListEntry tableEntry = new TableListEntry(
+                        tableName, estimatedRowCount, allocatedBytes);
+                    allTables.Add(tableEntry);
+                    lstTables.Items.Add(tableEntry);
                 }
 
                 if (preserveSelection) RestoreTableSelection();
@@ -631,12 +662,13 @@ namespace Oraclover
 
         private async void LstTables_SelectedIndexChanged(object? sender, EventArgs e)
         {
-            if (lstTables.SelectedItem is not string selectedTable ||
-                selectedTable == currentTableName)
+            if (lstTables.SelectedItem is not TableListEntry selectedTableEntry ||
+                selectedTableEntry.TableName == currentTableName)
             {
                 return;
             }
 
+            string selectedTable = selectedTableEntry.TableName;
             if (HasStagedChanges())
             {
                 DialogResult result = MessageBox.Show(
@@ -826,7 +858,7 @@ namespace Oraclover
             txtWhereFilter.Text = whereText;
             table.DefaultView.RowFilter = BuildRowFilter(table, textFilter);
             table.DefaultView.Sort = "";
-            gridRows.DataSource = table;
+            BindRowsGrid(table);
             foreach (DataGridViewColumn column in gridRows.Columns)
             {
                 column.SortMode = DataGridViewColumnSortMode.Programmatic;
@@ -847,6 +879,37 @@ namespace Oraclover
             btnEnableEditing.Visible =
                 !canEdit && currentRowIdColumnName != null && !editingWithoutPrimaryKey;
             UpdateActionButtons();
+        }
+
+        private void BindRowsGrid(DataTable table)
+        {
+            gridRows.DataSource = null;
+            gridRows.Columns.Clear();
+            gridRows.AutoGenerateColumns = false;
+
+            foreach (DataColumn dataColumn in table.Columns)
+            {
+                DataGridViewColumn column = dataColumn.DataType == typeof(bool)
+                    ? new DataGridViewCheckBoxColumn()
+                    : new DataGridViewTextBoxColumn();
+                column.Name = dataColumn.ColumnName;
+                column.DataPropertyName = dataColumn.ColumnName;
+                column.HeaderText = dataColumn.Caption;
+                if (IsLargeObjectType(dataColumn.DataType))
+                {
+                    column.ValueType = typeof(object);
+                }
+                gridRows.Columns.Add(column);
+            }
+
+            gridRows.DataSource = table;
+        }
+
+        private static bool IsLargeObjectType(Type dataType)
+        {
+            return dataType == typeof(byte[]) ||
+                typeof(OracleBlob).IsAssignableFrom(dataType) ||
+                typeof(OracleClob).IsAssignableFrom(dataType);
         }
 
         private void UpdateSortGlyphs()
@@ -1118,7 +1181,10 @@ namespace Oraclover
             {
                 bool isPrimaryKey = primaryKeys.Contains(column.Name);
                 bool isForeignKey = foreignKeys.Contains(column.Name);
-                column.ReadOnly = isPrimaryKey ||
+                DataColumn? dataColumn = currentTable?.Columns[column.DataPropertyName];
+                bool isLargeObject = dataColumn != null &&
+                    IsLargeObjectType(dataColumn.DataType);
+                column.ReadOnly = isPrimaryKey || isLargeObject ||
                     string.Equals(column.Name, currentRowIdColumnName, StringComparison.OrdinalIgnoreCase);
 
                 FontStyle style = FontStyle.Regular;
@@ -1749,6 +1815,25 @@ namespace Oraclover
 
         private void GridRows_CellFormatting(object? sender, DataGridViewCellFormattingEventArgs e)
         {
+            if (e.Value is byte[] bytes)
+            {
+                e.Value = $"Binary data ({bytes.Length:N0} bytes) - right-click to view";
+                e.FormattingApplied = true;
+                return;
+            }
+            if (e.Value is OracleBlob)
+            {
+                e.Value = "BLOB - right-click to view";
+                e.FormattingApplied = true;
+                return;
+            }
+            if (e.Value is OracleClob)
+            {
+                e.Value = "CLOB - right-click to view";
+                e.FormattingApplied = true;
+                return;
+            }
+
             if ((e.Value == null || e.Value == DBNull.Value) && e.CellStyle != null)
             {
                 e.CellStyle.ForeColor = ThemeManager.ParseColor(
@@ -1864,13 +1949,79 @@ namespace Oraclover
 
             for (int i = 0; i < lstTables.Items.Count; i++)
             {
-                if (string.Equals(lstTables.Items[i]?.ToString(), currentTableName,
-                    StringComparison.OrdinalIgnoreCase))
+                if (lstTables.Items[i] is TableListEntry tableEntry &&
+                    string.Equals(tableEntry.TableName, currentTableName,
+                        StringComparison.OrdinalIgnoreCase))
                 {
                     lstTables.SelectedIndex = i;
                     return;
                 }
             }
+        }
+
+        private void LstTables_DrawItem(object? sender, DrawItemEventArgs e)
+        {
+            if (e.Index < 0 || e.Index >= lstTables.Items.Count ||
+                lstTables.Items[e.Index] is not TableListEntry tableEntry)
+            {
+                return;
+            }
+
+            e.DrawBackground();
+            Font itemFont = e.Font ?? lstTables.Font;
+            int textLeft = e.Bounds.Left + 4;
+            int textWidth = Math.Max(0, e.Bounds.Width - 8);
+            Rectangle nameBounds = new Rectangle(
+                textLeft, e.Bounds.Top + 2, textWidth, itemFont.Height);
+            TextRenderer.DrawText(
+                e.Graphics,
+                tableEntry.TableName,
+                itemFont,
+                nameBounds,
+                e.ForeColor,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+                    TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+
+            string rowCount = tableEntry.EstimatedRowCount.HasValue
+                ? $"Rows: ~{tableEntry.EstimatedRowCount.Value:N0}"
+                : "Rows: no statistics";
+            string details =
+                $"{rowCount}  |  Allocated data: {FormatStorageSize(tableEntry.AllocatedBytes)}";
+            using Font detailFont = new Font(
+                itemFont.FontFamily, Math.Max(7F, itemFont.Size - 1F), FontStyle.Regular);
+            Rectangle detailsBounds = new Rectangle(
+                textLeft,
+                nameBounds.Bottom,
+                textWidth,
+                Math.Max(0, e.Bounds.Bottom - nameBounds.Bottom));
+            Color detailColor = (e.State & DrawItemState.Selected) != 0
+                ? e.ForeColor
+                : SystemColors.GrayText;
+            TextRenderer.DrawText(
+                e.Graphics,
+                details,
+                detailFont,
+                detailsBounds,
+                detailColor,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+                    TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+            e.DrawFocusRectangle();
+        }
+
+        private static string FormatStorageSize(long bytes)
+        {
+            string[] units = { "B", "KB", "MB", "GB", "TB" };
+            double size = Math.Max(0, bytes);
+            int unitIndex = 0;
+            while (size >= 1024 && unitIndex < units.Length - 1)
+            {
+                size /= 1024;
+                unitIndex++;
+            }
+
+            return unitIndex == 0
+                ? $"{size:N0} {units[unitIndex]}"
+                : $"{size:0.##} {units[unitIndex]}";
         }
 
         private void DatabaseBrowserForm_FormClosing(object? sender, FormClosingEventArgs e)

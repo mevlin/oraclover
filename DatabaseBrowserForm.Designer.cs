@@ -403,9 +403,10 @@ namespace Oraclover
             lstTables.BeginUpdate();
             lstTables.Items.Clear();
 
-            foreach (string table in allTables)
+            foreach (TableListEntry table in allTables)
             {
-                if (table.Contains(searchText, System.StringComparison.OrdinalIgnoreCase))
+                if (table.TableName.Contains(
+                    searchText, System.StringComparison.OrdinalIgnoreCase))
                 {
                     lstTables.Items.Add(table);
                 }

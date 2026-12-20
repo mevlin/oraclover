@@ -13,18 +13,25 @@ static class Program
         ApplicationConfiguration.Initialize();
 
         ThemeProfile themeProfile;
-        try
+        if (!ThemeManager.ThemeEditorEnabled)
         {
-            themeProfile = ThemeProfileStore.LoadDefault();
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(
-                $"Unable to load the saved theme profile. The default theme will be used.{Environment.NewLine}{ex.Message}",
-                "Theme profile",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Warning);
             themeProfile = ThemeProfile.CreateLight();
+        }
+        else
+        {
+            try
+            {
+                themeProfile = ThemeProfileStore.LoadDefault();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    $"Unable to load the saved theme profile. The default theme will be used.{Environment.NewLine}{ex.Message}",
+                    "Theme profile",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                themeProfile = ThemeProfile.CreateLight();
+            }
         }
         ThemeManager.SetProfile(themeProfile);
 

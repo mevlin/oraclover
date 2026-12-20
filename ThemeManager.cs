@@ -6,6 +6,8 @@ namespace Oraclover
 {
     internal static class ThemeManager
     {
+        public static bool ThemeEditorEnabled { get; } = false;
+
         private static ThemeProfile currentProfile = ThemeProfile.CreateLight();
 
         public static event System.Action? ProfileChanged;

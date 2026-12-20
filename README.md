@@ -9,6 +9,7 @@ Built with C# and Windows Forms on .NET 10, with Oracle Managed Data Access (ODP
 ### Database browsing
 
 - Browse all tables owned by the connected Oracle user.
+- Show an estimated row count and allocated table/LOB data size beside each table name. Row counts come from Oracle statistics and may be stale or unavailable; indexes are not included in the size.
 - Display the connected username and database host/service in the browser title and header.
 - Search the table list and inspect table data.
 - Load up to the first 500 rows per table and show the total row count when more are available.
@@ -72,17 +73,10 @@ The **Diagnostics** menu includes:
 
 ### Appearance and windows
 
-- Choose a light or dark preset, or customize the application background, surfaces, text, accent, borders, and alternating grid rows.
-- Change the interface font family and size, and see changes in the live preview before applying.
-- Scale window layouts with the selected font size so controls remain usable across windows.
-- Import and export reusable theme profile JSON files.
-- The applied theme is saved locally and restored on the next launch.
+- The beta uses the default light theme. Theme editing and theme-profile import/export are temporarily disabled.
+- The theme editor and profile support remain in the source code and can be re-enabled later.
 - Open a separate browser window.
 - Open and manage multiple SQL worksheets and object browsers.
-
-Select **Theme...** on the login screen, or **Theme editor...** from the database browser menu. Adjust the settings and inspect the preview, then select **Apply theme** to use and save the profile. **Cancel** closes the editor without applying pending changes.
-
-Use **Save profile...** to export the current editor settings to an `.oraclover-theme.json` file. Use **Import profile...** to load a previously exported profile into the editor; apply it to make it active. Profiles include the selected font family and size, so the font must also be installed on the computer where the profile is imported. The currently applied profile is stored in `%APPDATA%\Oraclover\theme.json`.
 
 ## Requirements
 
@@ -174,7 +168,7 @@ The browser's connection indicator shows whether the session uses **TCPS** or **
 5. Use **Export CSV** to save the currently displayed rows.
 6. Open **Columns**, **Constraints**, **Triggers**, **Indexes**, or **Details** to inspect table metadata.
 7. Click a data-column header to reload the first 500 matching rows in that column's sort order.
-8. Right-click a cell and choose **Open cell contents...** to view and copy its value in a separate window. Binary values are shown as hexadecimal.
+8. Right-click a cell and choose **Open cell contents...** to view and copy its value in a separate window. Binary values are summarized in the grid and shown as hexadecimal in the viewer.
 
 If a table has a primary key, primary-key columns are bold and italic in the grid and are not editable. If a table has no primary key, editing is read-only by default. An optional ROWID mode enables editing when the Oracle row is identifiable by ROWID.
 
