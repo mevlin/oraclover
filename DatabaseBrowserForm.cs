@@ -20,12 +20,15 @@ namespace Oraclover
         private readonly List<SqlWorksheetForm> openWorksheets = new List<SqlWorksheetForm>();
         private readonly List<DatabaseObjectsForm> openObjectBrowsers =
             new List<DatabaseObjectsForm>();
+        private readonly HashSet<string> loadedMetadata = new HashSet<string>();
+        private readonly HashSet<string> loadingMetadata = new HashSet<string>();
         private DataTable? currentTable;
         private string? currentTableName;
         private List<string> currentPrimaryKeyColumns = new List<string>();
         private List<string> currentForeignKeyColumns = new List<string>();
         private string? currentRowIdColumnName;
         private string appliedWhereFilter = "";
+        private int metadataRequestVersion;
         private bool editingWithoutPrimaryKey;
         private bool isConnected;
 
@@ -70,6 +73,7 @@ namespace Oraclover
             txtRowFilter.TextChanged += TxtRowFilter_TextChanged;
             gridRows.CellValueChanged += GridRows_CellValueChanged;
             gridRows.CellFormatting += GridRows_CellFormatting;
+            tabTableView.SelectedIndexChanged += TabTableView_SelectedIndexChanged;
             tabTableView.DrawItem += TabTableView_DrawItem;
             FormClosing += DatabaseBrowserForm_FormClosing;
             ThemeManager.ProfileChanged += ApplyThemeProfile;
@@ -397,11 +401,6 @@ namespace Oraclover
                 var loaded = await Task.Run(() =>
                 {
                     DataTable table = new DataTable();
-                    DataTable constraints;
-                    DataTable triggers;
-                    DataTable indexes;
-                    DataTable details;
-                    DataTable columns;
                     List<string> primaryKeyColumns;
                     List<string> foreignKeyColumns;
                     string? rowIdColumnName = null;
@@ -432,68 +431,10 @@ namespace Oraclover
                             command.FetchSize = OracleFetchSizeBytes;
                             adapter.Fill(table);
                         }
-
-                        constraints = LoadMetadataTable(connection, tableName,
-                            "SELECT c.CONSTRAINT_NAME, " +
-                            "CASE c.CONSTRAINT_TYPE WHEN 'P' THEN 'PRIMARY KEY' " +
-                            "WHEN 'U' THEN 'UNIQUE' WHEN 'R' THEN 'FOREIGN KEY' " +
-                            "WHEN 'C' THEN 'CHECK' ELSE c.CONSTRAINT_TYPE END AS CONSTRAINT_TYPE, " +
-                            "c.STATUS, c.VALIDATED, cc.COLUMN_NAME, cc.POSITION, " +
-                            "r.OWNER AS REFERENCED_OWNER, r.TABLE_NAME AS REFERENCED_TABLE " +
-                            "FROM USER_CONSTRAINTS c " +
-                            "LEFT JOIN USER_CONS_COLUMNS cc ON cc.CONSTRAINT_NAME = c.CONSTRAINT_NAME " +
-                            "AND cc.TABLE_NAME = c.TABLE_NAME " +
-                            "LEFT JOIN ALL_CONSTRAINTS r ON r.OWNER = c.R_OWNER " +
-                            "AND r.CONSTRAINT_NAME = c.R_CONSTRAINT_NAME " +
-                            "WHERE c.TABLE_NAME = :tableName " +
-                            "ORDER BY c.CONSTRAINT_NAME, cc.POSITION");
-                        triggers = LoadMetadataTable(connection, tableName,
-                            "SELECT TRIGGER_NAME, TRIGGER_TYPE, TRIGGERING_EVENT, STATUS, " +
-                            "WHEN_CLAUSE, DESCRIPTION " +
-                            "FROM USER_TRIGGERS WHERE TABLE_NAME = :tableName " +
-                            "ORDER BY TRIGGER_NAME");
-                        indexes = LoadMetadataTable(connection, tableName,
-                            "SELECT i.INDEX_NAME, i.UNIQUENESS, i.STATUS, i.INDEX_TYPE, " +
-                            "i.TABLESPACE_NAME, c.COLUMN_NAME, c.COLUMN_POSITION, c.DESCEND " +
-                            "FROM USER_INDEXES i " +
-                            "LEFT JOIN USER_IND_COLUMNS c ON c.INDEX_NAME = i.INDEX_NAME " +
-                            "AND c.TABLE_NAME = i.TABLE_NAME " +
-                            "WHERE i.TABLE_NAME = :tableName " +
-                            "ORDER BY i.INDEX_NAME, c.COLUMN_POSITION");
-                        details = LoadMetadataTable(connection, tableName,
-                            "SELECT t.TABLE_NAME, t.TABLESPACE_NAME, t.NUM_ROWS, t.BLOCKS, " +
-                            "t.AVG_ROW_LEN, t.LAST_ANALYZED, t.PARTITIONED, t.TEMPORARY, " +
-                            "t.IOT_TYPE, c.COMMENTS " +
-                            "FROM USER_TABLES t " +
-                            "LEFT JOIN USER_TAB_COMMENTS c ON c.TABLE_NAME = t.TABLE_NAME " +
-                            "WHERE t.TABLE_NAME = :tableName");
-                        columns = LoadMetadataTable(connection, tableName,
-                            "SELECT c.COLUMN_ID, c.COLUMN_NAME, c.DATA_TYPE, c.DATA_LENGTH, " +
-                            "c.DATA_PRECISION, c.DATA_SCALE, c.CHAR_LENGTH, c.CHAR_USED, " +
-                            "c.NULLABLE, c.DATA_DEFAULT, " +
-                            "CASE WHEN EXISTS (SELECT 1 FROM USER_CONSTRAINTS k " +
-                            "JOIN USER_CONS_COLUMNS kc ON kc.CONSTRAINT_NAME = k.CONSTRAINT_NAME " +
-                            "WHERE k.TABLE_NAME = c.TABLE_NAME AND kc.TABLE_NAME = c.TABLE_NAME " +
-                            "AND kc.COLUMN_NAME = c.COLUMN_NAME AND k.CONSTRAINT_TYPE = 'P') " +
-                            "THEN 'YES' ELSE 'NO' END AS PRIMARY_KEY, " +
-                            "CASE WHEN EXISTS (SELECT 1 FROM USER_CONSTRAINTS k " +
-                            "JOIN USER_CONS_COLUMNS kc ON kc.CONSTRAINT_NAME = k.CONSTRAINT_NAME " +
-                            "WHERE k.TABLE_NAME = c.TABLE_NAME AND kc.TABLE_NAME = c.TABLE_NAME " +
-                            "AND kc.COLUMN_NAME = c.COLUMN_NAME AND k.CONSTRAINT_TYPE = 'R') " +
-                            "THEN 'YES' ELSE 'NO' END AS FOREIGN_KEY, cc.COMMENTS " +
-                            "FROM USER_TAB_COLUMNS c " +
-                            "LEFT JOIN USER_COL_COMMENTS cc ON cc.TABLE_NAME = c.TABLE_NAME " +
-                            "AND cc.COLUMN_NAME = c.COLUMN_NAME " +
-                            "WHERE c.TABLE_NAME = :tableName ORDER BY c.COLUMN_ID");
                     }
 
                     return (
                         Table: table,
-                        Constraints: constraints,
-                        Triggers: triggers,
-                        Indexes: indexes,
-                        Details: details,
-                        Columns: columns,
                         PrimaryKeyColumns: primaryKeyColumns,
                         ForeignKeyColumns: foreignKeyColumns,
                         RowIdColumnName: rowIdColumnName);
@@ -501,20 +442,24 @@ namespace Oraclover
 
                 if (IsDisposed || Disposing) return;
                 currentTableName = tableName;
+                metadataRequestVersion++;
+                loadedMetadata.Clear();
+                loadingMetadata.Clear();
                 currentPrimaryKeyColumns = loaded.PrimaryKeyColumns;
                 currentForeignKeyColumns = loaded.ForeignKeyColumns;
                 currentRowIdColumnName = loaded.RowIdColumnName;
                 editingWithoutPrimaryKey = false;
+                gridConstraints.DataSource = null;
+                gridTriggers.DataSource = null;
+                gridIndexes.DataSource = null;
+                gridTableDetails.DataSource = null;
+                gridColumns.DataSource = null;
                 BindLoadedTable(
                     loaded.Table,
                     previousTextFilter,
                     previousWhereText,
                     previousWhereFilter);
-                gridConstraints.DataSource = loaded.Constraints;
-                gridTriggers.DataSource = loaded.Triggers;
-                gridIndexes.DataSource = loaded.Indexes;
-                gridTableDetails.DataSource = loaded.Details;
-                gridColumns.DataSource = loaded.Columns;
+                _ = LoadSelectedMetadataAsync();
             }
             catch (Exception ex)
             {
@@ -606,6 +551,144 @@ namespace Oraclover
             }
 
             return columns;
+        }
+
+        private void TabTableView_SelectedIndexChanged(object? sender, EventArgs e)
+        {
+            _ = LoadSelectedMetadataAsync();
+        }
+
+        private async Task LoadSelectedMetadataAsync()
+        {
+            if (currentTableName == null || tabTableView.SelectedTab == null) return;
+
+            (DataGridView Grid, string Query)? metadata =
+                GetMetadataRequest(tabTableView.SelectedTab);
+            if (metadata == null) return;
+
+            string tableName = currentTableName;
+            string key = tabTableView.SelectedTab.Name;
+            int requestVersion = metadataRequestVersion;
+            if (loadedMetadata.Contains(key) || !loadingMetadata.Add(key)) return;
+
+            try
+            {
+                DataTable results = await Task.Run(() =>
+                {
+                    using OracleConnection connection = new OracleConnection(connectionString);
+                    connection.Open();
+                    return LoadMetadataTable(connection, tableName, metadata.Value.Query);
+                });
+
+                if (IsDisposed || Disposing ||
+                    requestVersion != metadataRequestVersion ||
+                    !string.Equals(currentTableName, tableName, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                metadata.Value.Grid.DataSource = results;
+                loadedMetadata.Add(key);
+            }
+            catch (Exception ex)
+            {
+                if (IsDisposed || Disposing ||
+                    requestVersion != metadataRequestVersion ||
+                    !string.Equals(currentTableName, tableName, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                MessageBox.Show(
+                    $"Unable to load {tabTableView.SelectedTab?.Text ?? "table"} metadata: {ex.Message}",
+                    "Table metadata",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+            finally
+            {
+                if (requestVersion == metadataRequestVersion)
+                {
+                    loadingMetadata.Remove(key);
+                }
+            }
+        }
+
+        private (DataGridView Grid, string Query)? GetMetadataRequest(TabPage tab)
+        {
+            if (tab == tabConstraints)
+            {
+                return (gridConstraints,
+                    "SELECT c.CONSTRAINT_NAME, " +
+                    "CASE c.CONSTRAINT_TYPE WHEN 'P' THEN 'PRIMARY KEY' " +
+                    "WHEN 'U' THEN 'UNIQUE' WHEN 'R' THEN 'FOREIGN KEY' " +
+                    "WHEN 'C' THEN 'CHECK' ELSE c.CONSTRAINT_TYPE END AS CONSTRAINT_TYPE, " +
+                    "c.STATUS, c.VALIDATED, cc.COLUMN_NAME, cc.POSITION, " +
+                    "r.OWNER AS REFERENCED_OWNER, r.TABLE_NAME AS REFERENCED_TABLE " +
+                    "FROM USER_CONSTRAINTS c " +
+                    "LEFT JOIN USER_CONS_COLUMNS cc ON cc.CONSTRAINT_NAME = c.CONSTRAINT_NAME " +
+                    "AND cc.TABLE_NAME = c.TABLE_NAME " +
+                    "LEFT JOIN ALL_CONSTRAINTS r ON r.OWNER = c.R_OWNER " +
+                    "AND r.CONSTRAINT_NAME = c.R_CONSTRAINT_NAME " +
+                    "WHERE c.TABLE_NAME = :tableName " +
+                    "ORDER BY c.CONSTRAINT_NAME, cc.POSITION");
+            }
+
+            if (tab == tabTriggers)
+            {
+                return (gridTriggers,
+                    "SELECT TRIGGER_NAME, TRIGGER_TYPE, TRIGGERING_EVENT, STATUS, " +
+                    "WHEN_CLAUSE, DESCRIPTION " +
+                    "FROM USER_TRIGGERS WHERE TABLE_NAME = :tableName " +
+                    "ORDER BY TRIGGER_NAME");
+            }
+
+            if (tab == tabIndexes)
+            {
+                return (gridIndexes,
+                    "SELECT i.INDEX_NAME, i.UNIQUENESS, i.STATUS, i.INDEX_TYPE, " +
+                    "i.TABLESPACE_NAME, c.COLUMN_NAME, c.COLUMN_POSITION, c.DESCEND " +
+                    "FROM USER_INDEXES i " +
+                    "LEFT JOIN USER_IND_COLUMNS c ON c.INDEX_NAME = i.INDEX_NAME " +
+                    "AND c.TABLE_NAME = i.TABLE_NAME " +
+                    "WHERE i.TABLE_NAME = :tableName " +
+                    "ORDER BY i.INDEX_NAME, c.COLUMN_POSITION");
+            }
+
+            if (tab == tabDetails)
+            {
+                return (gridTableDetails,
+                    "SELECT t.TABLE_NAME, t.TABLESPACE_NAME, t.NUM_ROWS, t.BLOCKS, " +
+                    "t.AVG_ROW_LEN, t.LAST_ANALYZED, t.PARTITIONED, t.TEMPORARY, " +
+                    "t.IOT_TYPE, c.COMMENTS " +
+                    "FROM USER_TABLES t " +
+                    "LEFT JOIN USER_TAB_COMMENTS c ON c.TABLE_NAME = t.TABLE_NAME " +
+                    "WHERE t.TABLE_NAME = :tableName");
+            }
+
+            if (tab == tabColumns)
+            {
+                return (gridColumns,
+                    "SELECT c.COLUMN_ID, c.COLUMN_NAME, c.DATA_TYPE, c.DATA_LENGTH, " +
+                    "c.DATA_PRECISION, c.DATA_SCALE, c.CHAR_LENGTH, c.CHAR_USED, " +
+                    "c.NULLABLE, c.DATA_DEFAULT, " +
+                    "CASE WHEN EXISTS (SELECT 1 FROM USER_CONSTRAINTS k " +
+                    "JOIN USER_CONS_COLUMNS kc ON kc.CONSTRAINT_NAME = k.CONSTRAINT_NAME " +
+                    "WHERE k.TABLE_NAME = c.TABLE_NAME AND kc.TABLE_NAME = c.TABLE_NAME " +
+                    "AND kc.COLUMN_NAME = c.COLUMN_NAME AND k.CONSTRAINT_TYPE = 'P') " +
+                    "THEN 'YES' ELSE 'NO' END AS PRIMARY_KEY, " +
+                    "CASE WHEN EXISTS (SELECT 1 FROM USER_CONSTRAINTS k " +
+                    "JOIN USER_CONS_COLUMNS kc ON kc.CONSTRAINT_NAME = k.CONSTRAINT_NAME " +
+                    "WHERE k.TABLE_NAME = c.TABLE_NAME AND kc.TABLE_NAME = c.TABLE_NAME " +
+                    "AND kc.COLUMN_NAME = c.COLUMN_NAME AND k.CONSTRAINT_TYPE = 'R') " +
+                    "THEN 'YES' ELSE 'NO' END AS FOREIGN_KEY, cc.COMMENTS " +
+                    "FROM USER_TAB_COLUMNS c " +
+                    "LEFT JOIN USER_COL_COMMENTS cc ON cc.TABLE_NAME = c.TABLE_NAME " +
+                    "AND cc.COLUMN_NAME = c.COLUMN_NAME " +
+                    "WHERE c.TABLE_NAME = :tableName ORDER BY c.COLUMN_ID");
+            }
+
+            return null;
         }
 
         private static DataTable LoadMetadataTable(
