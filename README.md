@@ -2,7 +2,7 @@
 
 Oraclover is a Windows desktop database browser for Oracle Database. It provides a straightforward interface for exploring a user's tables and objects, inspecting schemas, filtering data, running Oracle SQL, and diagnosing common database issues.
 
-Built with C# and Windows Forms on .NET 8, with Oracle Managed Data Access (ODP.NET Core).
+Built with C# and Windows Forms on .NET 10, with Oracle Managed Data Access (ODP.NET Core).
 
 ## Features
 
@@ -79,18 +79,18 @@ Use **Save profile...** to export the current editor settings to an `.oraclover-
 
 ## Requirements
 
-- Windows with `.NET 8 Desktop Runtime`
+- Windows with the `.NET 10 Desktop Runtime` (x64 for the `win-x64` release)
 - Oracle Managed Data Access for .NET, included as a project dependency
 - Network access to an Oracle database
 - Oracle database credentials with permission to access the required objects
 
-Oracle Database 12c Release 1 (12.1.0.2) or later is the recommended minimum database version for this application. The configured `Oracle.ManagedDataAccess.Core 23.4.0` provider does not provide support for Oracle 10g or 11g.
+Oracle Database 12c Release 1 (12.1.0.2) or later is the recommended minimum database version for this application. Oracle 10g and 11g are not supported.
 
 ## Getting started
 
 ### Run a release
 
-1. Download `Oraclover_YY.MM.DD.exe` from the `releases` folder or the project's Releases section.
+1. Download the dated `Oraclover_YY.MM.DD[.build].exe` from the `releases` folder or the project's Releases section. The optional build suffix distinguishes multiple builds made on the same day.
 2. Run the executable on Windows.
 3. Enter the Oracle connection details:
    - Username
@@ -101,7 +101,7 @@ Oracle Database 12c Release 1 (12.1.0.2) or later is the recommended minimum dat
 4. Keep **Require encrypted TCPS and server verification** enabled unless your Oracle listener and wallet/TLS setup have been configured for TCPS.
 5. Select **Login**.
 
-The login window validates the username, password, host, port, and service name before opening the database browser.
+The login window validates the username, password, host, port, and service name before opening the database browser. If the required .NET 10 Desktop Runtime is missing, the Windows app host displays its runtime installation guidance before the application starts. Install the x64 Desktop Runtime from the [official .NET 10 download page](https://dotnet.microsoft.com/download/dotnet/10.0).
 
 ### Build and run from source
 
@@ -114,7 +114,7 @@ dotnet run
 
 Requirements:
 
-- .NET 8 SDK
+- .NET 10 SDK
 - Windows Forms development support
 - Oracle connectivity
 
@@ -130,11 +130,13 @@ The project enables single-file compression, which is not supported for framewor
 
 The publish target creates:
 
-- `bin/Release/net8.0-windows/win-x64/publish/Oraclover.exe`
+- `bin/Release/net10.0-windows/win-x64/publish/Oraclover.exe`
 - `releases/Oraclover_YY.MM.DD.exe`
 - `releases/icon.ico`
 
 The executable name and window title use the build version. The version is generated from the publish date as `yy.MM.dd`. For example, a build on December 19, 2026 produces version `26.12.19` and `Oraclover_26.12.19.exe`.
+
+When publishing multiple builds on the same day, pass a unique version with a revision suffix (for example, `-p:Version=26.12.20.2`) to avoid overwriting the earlier dated executable.
 
 ## Connection security
 
@@ -184,9 +186,7 @@ The worksheet does not execute multiple statements or Oracle SQL scripts.
 
 ## Dependencies
 
-- `Oracle.ManagedDataAccess.Core` 23.4.0
-- `System.Formats.Asn1` 8.0.2
-- `System.Security.Cryptography.Pkcs` 8.0.2
+- `Oracle.ManagedDataAccess.Core` 23.26.401
 
 ## Troubleshooting
 

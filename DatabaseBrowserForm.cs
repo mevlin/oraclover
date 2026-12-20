@@ -496,10 +496,11 @@ namespace Oraclover
                 table, textFilter, whereFilter);
             gridRows.DataSource = table;
             ApplyColumnStyles(currentPrimaryKeyColumns, currentForeignKeyColumns);
-            if (currentRowIdColumnName != null &&
-                gridRows.Columns.Contains(currentRowIdColumnName))
+            if (currentRowIdColumnName != null)
             {
-                gridRows.Columns[currentRowIdColumnName].Visible = false;
+                DataGridViewColumn? rowIdColumn =
+                    gridRows.Columns[currentRowIdColumnName];
+                if (rowIdColumn != null) rowIdColumn.Visible = false;
             }
             gridRows.AutoResizeColumns(DataGridViewAutoSizeColumnsMode.ColumnHeader);
 
