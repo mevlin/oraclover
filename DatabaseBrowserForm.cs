@@ -209,6 +209,8 @@ namespace Oraclover
                     StartPosition = FormStartPosition.CenterParent,
                     Size = new Size(1100, 650),
                     MinimumSize = new Size(700, 400),
+                    FormBorderStyle = FormBorderStyle.Sizable,
+                    MaximizeBox = true,
                     Icon = Icon
                 };
                 DataGridView resultsGrid = new DataGridView

@@ -54,6 +54,9 @@ namespace Oraclover
             lblUsername.Text = "Username:";
 
             // txtUsername
+            txtUsername.Anchor = System.Windows.Forms.AnchorStyles.Top
+                | System.Windows.Forms.AnchorStyles.Left
+                | System.Windows.Forms.AnchorStyles.Right;
             txtUsername.Location = new System.Drawing.Point(125, 25);
             txtUsername.Name = "txtUsername";
             txtUsername.Size = new System.Drawing.Size(180, 25);
@@ -67,6 +70,9 @@ namespace Oraclover
             lblPassword.Text = "Password:";
 
             // txtPassword
+            txtPassword.Anchor = System.Windows.Forms.AnchorStyles.Top
+                | System.Windows.Forms.AnchorStyles.Left
+                | System.Windows.Forms.AnchorStyles.Right;
             txtPassword.Location = new System.Drawing.Point(125, 55);
             txtPassword.Name = "txtPassword";
             txtPassword.Size = new System.Drawing.Size(180, 25);
@@ -80,6 +86,9 @@ namespace Oraclover
             lblTns.Text = "Host:";
 
             // txtAddress
+            txtAddress.Anchor = System.Windows.Forms.AnchorStyles.Top
+                | System.Windows.Forms.AnchorStyles.Left
+                | System.Windows.Forms.AnchorStyles.Right;
             txtAddress.Location = new System.Drawing.Point(125, 85);
             txtAddress.Name = "txtAddress";
             txtAddress.Size = new System.Drawing.Size(180, 25);
@@ -93,6 +102,9 @@ namespace Oraclover
             lblPort.Text = "Port:";
 
             // txtPort
+            txtPort.Anchor = System.Windows.Forms.AnchorStyles.Top
+                | System.Windows.Forms.AnchorStyles.Left
+                | System.Windows.Forms.AnchorStyles.Right;
             txtPort.Location = new System.Drawing.Point(125, 115);
             txtPort.Name = "txtPort";
             txtPort.Size = new System.Drawing.Size(180, 25);
@@ -106,6 +118,9 @@ namespace Oraclover
             lblService.Text = "Service:";
 
             // txtService
+            txtService.Anchor = System.Windows.Forms.AnchorStyles.Top
+                | System.Windows.Forms.AnchorStyles.Left
+                | System.Windows.Forms.AnchorStyles.Right;
             txtService.Location = new System.Drawing.Point(125, 145);
             txtService.Name = "txtService";
             txtService.Size = new System.Drawing.Size(180, 25);
@@ -113,6 +128,9 @@ namespace Oraclover
             txtService.Text = "ORCL";
 
             chkRequireTcps.AutoSize = true;
+            chkRequireTcps.Anchor = System.Windows.Forms.AnchorStyles.Top
+                | System.Windows.Forms.AnchorStyles.Left
+                | System.Windows.Forms.AnchorStyles.Right;
             chkRequireTcps.Checked = true;
             chkRequireTcps.CheckState = System.Windows.Forms.CheckState.Checked;
             chkRequireTcps.Location = new System.Drawing.Point(25, 175);
@@ -123,6 +141,8 @@ namespace Oraclover
             chkRequireTcps.UseVisualStyleBackColor = true;
 
             // btnLogin
+            btnLogin.Anchor = System.Windows.Forms.AnchorStyles.Bottom
+                | System.Windows.Forms.AnchorStyles.Right;
             btnLogin.Location = new System.Drawing.Point(125, 205);
             btnLogin.Name = "btnLogin";
             btnLogin.Size = new System.Drawing.Size(180, 25);
@@ -132,6 +152,8 @@ namespace Oraclover
             btnLogin.Click += new System.EventHandler(btnLogin_Click);
 
             // btnCancel
+            btnCancel.Anchor = System.Windows.Forms.AnchorStyles.Bottom
+                | System.Windows.Forms.AnchorStyles.Right;
             btnCancel.DialogResult = System.Windows.Forms.DialogResult.Cancel;
             btnCancel.Location = new System.Drawing.Point(125, 235);
             btnCancel.Name = "btnCancel";
@@ -141,6 +163,8 @@ namespace Oraclover
             btnCancel.UseVisualStyleBackColor = true;
             btnCancel.Click += new System.EventHandler(btnCancel_Click);
 
+            btnTheme.Anchor = System.Windows.Forms.AnchorStyles.Bottom
+                | System.Windows.Forms.AnchorStyles.Left;
             btnTheme.Location = new System.Drawing.Point(25, 205);
             btnTheme.Name = "btnTheme";
             btnTheme.Size = new System.Drawing.Size(90, 25);
@@ -154,9 +178,10 @@ namespace Oraclover
             AutoScaleDimensions = new System.Drawing.SizeF(7F, 15F);
             AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             ClientSize = new System.Drawing.Size(350, 280);
-            FormBorderStyle = System.Windows.Forms.FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
+            FormBorderStyle = System.Windows.Forms.FormBorderStyle.Sizable;
+            MaximizeBox = true;
             MinimizeBox = false;
+            MinimumSize = new System.Drawing.Size(380, 330);
             StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
             Text = "Oracle Login";
 

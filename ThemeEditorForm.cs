@@ -33,8 +33,9 @@ namespace Oraclover
             StartPosition = FormStartPosition.CenterParent;
             ClientSize = new Size(940, 620);
             MinimumSize = new Size(820, 560);
+            FormBorderStyle = FormBorderStyle.Sizable;
             MinimizeBox = false;
-            MaximizeBox = false;
+            MaximizeBox = true;
 
             TableLayoutPanel layout = new TableLayoutPanel
             {

@@ -25,6 +25,8 @@ namespace Oraclover
             StartPosition = FormStartPosition.CenterParent;
             ClientSize = new Size(1050, 720);
             MinimumSize = new Size(750, 520);
+            FormBorderStyle = FormBorderStyle.Sizable;
+            MaximizeBox = true;
 
             sqlEditor = new TextBox
             {

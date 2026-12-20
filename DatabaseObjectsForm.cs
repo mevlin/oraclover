@@ -53,6 +53,8 @@ namespace Oraclover
             StartPosition = FormStartPosition.CenterParent;
             Size = new Size(1050, 760);
             MinimumSize = new Size(800, 600);
+            FormBorderStyle = FormBorderStyle.Sizable;
+            MaximizeBox = true;
             Icon = icon;
 
             Label warningLabel = new Label

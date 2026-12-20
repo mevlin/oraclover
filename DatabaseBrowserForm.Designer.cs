@@ -349,6 +349,8 @@ namespace Oraclover
             AutoScaleDimensions = new System.Drawing.SizeF(7F, 15F);
             AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             ClientSize = new System.Drawing.Size(1180, 776);
+            FormBorderStyle = System.Windows.Forms.FormBorderStyle.Sizable;
+            MaximizeBox = true;
             Controls.Add(splitBrowser);
             Controls.Add(tableToolbar);
             Controls.Add(txtSearch);
