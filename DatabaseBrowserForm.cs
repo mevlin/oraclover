@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Globalization;
@@ -17,16 +18,82 @@ namespace Oraclover
     {
         private const int OracleFetchSizeBytes = 4 * 1024 * 1024;
         private const int MaximumLoadedRows = 500;
+        private const int BlobSqlChunkSize = 2000;
+        private static readonly Dictionary<string, int> OracleCharacterSetCodePages =
+            new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["AL32UTF8"] = 65001,
+                ["UTF8"] = 65001,
+                ["AL16UTF16"] = 1201,
+                ["AL16UTF16LE"] = 1200,
+                ["US7ASCII"] = 20127,
+                ["WE8ISO8859P1"] = 28591,
+                ["WE8ISO8859P15"] = 28605,
+                ["WE8MSWIN1252"] = 1252,
+                ["EE8ISO8859P2"] = 28592,
+                ["EE8MSWIN1250"] = 1250,
+                ["CL8ISO8859P5"] = 28595,
+                ["CL8MSWIN1251"] = 1251,
+                ["AR8ISO8859P6"] = 28596,
+                ["AR8MSWIN1256"] = 1256,
+                ["EL8ISO8859P7"] = 28597,
+                ["EL8MSWIN1253"] = 1253,
+                ["IW8ISO8859P8"] = 28598,
+                ["IW8MSWIN1255"] = 1255,
+                ["WE8ISO8859P9"] = 28599,
+                ["TR8MSWIN1254"] = 1254,
+                ["BLT8MSWIN1257"] = 1257,
+                ["VN8MSWIN1258"] = 1258,
+                ["TH8TISASCII"] = 874,
+                ["JA16SJIS"] = 932,
+                ["JA16SJISTILDE"] = 932,
+                ["JA16EUC"] = 51932,
+                ["KO16MSWIN949"] = 949,
+                ["KO16KSC5601"] = 949,
+                ["ZHS16GBK"] = 936,
+                ["ZHS32GB18030"] = 54936,
+                ["ZHT16MSWIN950"] = 950,
+                ["ZHT16HKSCS"] = 950,
+                ["ZHT32EUC"] = 51950,
+                ["WE8PC850"] = 850,
+                ["EE8PC852"] = 852,
+                ["RU8PC866"] = 866,
+                ["CL8KOI8R"] = 20866,
+                ["CL8KOI8U"] = 21866
+            };
         private sealed record SortTerm(string ColumnName, bool Descending);
+        private sealed record BlobPreview(
+            long Length,
+            byte[] Bytes,
+            bool IsText,
+            string ContentType,
+            string FileExtension,
+            int? DetectedCodePage);
+        private sealed record TextEncodingOption(int? CodePage, string DisplayName)
+        {
+            public override string ToString() => DisplayName;
+        }
+        private sealed record RowLocator(
+            List<string> WhereClauses,
+            List<OracleParameter> Parameters);
+        private sealed record PendingBlobEdit(
+            DataRow Row,
+            string ColumnName,
+            RowLocator Locator,
+            byte[] Bytes);
         private sealed record TableListEntry(
             string TableName,
             long? EstimatedRowCount,
-            long AllocatedBytes);
+            long? AllocatedBytes,
+            bool StatisticsLoaded);
+        private sealed record TableStatistics(long? EstimatedRowCount, long AllocatedBytes);
 
         private readonly string connectionString;
         private readonly bool usesTcps;
         private readonly string connectionIdentity;
         private readonly List<TableListEntry> allTables = new List<TableListEntry>();
+        private readonly List<PendingBlobEdit> pendingBlobEdits =
+            new List<PendingBlobEdit>();
         private readonly List<SqlWorksheetForm> openWorksheets = new List<SqlWorksheetForm>();
         private readonly List<DatabaseObjectsForm> openObjectBrowsers =
             new List<DatabaseObjectsForm>();
@@ -39,15 +106,27 @@ namespace Oraclover
         private long? exactTableRowCount;
         private List<string> currentPrimaryKeyColumns = new List<string>();
         private List<string> currentForeignKeyColumns = new List<string>();
+        private HashSet<string> currentLargeObjectColumns =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private HashSet<string> currentBlobColumns =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private string? currentRowIdColumnName;
         private string appliedWhereFilter = "";
         private List<SortTerm> appliedSort = new List<SortTerm>();
         private int metadataRequestVersion;
+        private int tableListRequestVersion;
         private bool editingWithoutPrimaryKey;
         private bool isConnected;
         private bool reconnectCheckInProgress;
+        private bool userSelectedTextEncoding;
+        private bool applyingDetectedTextEncoding;
         private bool hasMoreRows;
         private bool totalRowCountPending;
+        private Panel gridLoadingPanel = null!;
+        private ProgressBar gridLoadingProgress = null!;
+        private Label gridLoadingLabel = null!;
+        private Label lblTextEncoding = null!;
+        private ComboBox cmbTextEncoding = null!;
 
         public bool ReturnToLogin { get; private set; }
 
@@ -57,6 +136,8 @@ namespace Oraclover
             string connectionIdentity)
         {
             InitializeComponent();
+            InitializeGridLoadingOverlay();
+            InitializeTextEncodingSelector();
             this.connectionString = connectionString;
             this.usesTcps = usesTcps;
             this.connectionIdentity = connectionIdentity;
@@ -69,6 +150,7 @@ namespace Oraclover
             LayoutTableToolbar();
             ShowIcon = true;
             splitBrowser.Panel2.Resize += (_, _) => UpdateTabHeaderFill();
+            SizeChanged += (_, _) => LayoutMainHeader();
             tabTableView.SizeChanged += (_, _) => UpdateTabHeaderFill();
             tabTableView.HandleCreated += (_, _) => UpdateTabHeaderFill();
             Shown += (_, _) => UpdateTabHeaderFill();
@@ -89,7 +171,6 @@ namespace Oraclover
 
             isConnected = TestConnection();
             UpdateConnectionStatus(isConnected);
-            if (isConnected) LoadTables();
 
             lstTables.SelectedIndexChanged += LstTables_SelectedIndexChanged;
             btnCommit.Click += BtnCommit_Click;
@@ -116,7 +197,185 @@ namespace Oraclover
             reconnectTimer.Tick += ReconnectTimer_Tick;
             UpdateTabHeaderFill();
             ApplyThemeProfile();
+            LayoutMainHeader();
             reconnectTimer.Start();
+            if (isConnected)
+            {
+                _ = DetectDatabaseCharacterSetAsync();
+                _ = LoadTablesAsync();
+            }
+        }
+
+        private void InitializeTextEncodingSelector()
+        {
+            lblTextEncoding = new Label
+            {
+                AutoSize = false,
+                Text = "Text encoding:",
+                TextAlign = ContentAlignment.MiddleRight
+            };
+            cmbTextEncoding = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                DropDownWidth = 350,
+                Width = 170
+            };
+            cmbTextEncoding.Items.Add(new TextEncodingOption(null, "Auto-detect"));
+
+            EncodingInfo[] encodingInfos = Encoding.GetEncodings();
+            Array.Sort(
+                encodingInfos,
+                (left, right) => StringComparer.CurrentCultureIgnoreCase.Compare(
+                    left.DisplayName, right.DisplayName));
+            foreach (EncodingInfo encodingInfo in encodingInfos)
+            {
+                cmbTextEncoding.Items.Add(new TextEncodingOption(
+                    encodingInfo.CodePage,
+                    $"{encodingInfo.DisplayName} ({encodingInfo.CodePage})"));
+            }
+
+            cmbTextEncoding.SelectedIndex = 0;
+            cmbTextEncoding.SelectedIndexChanged += (_, _) =>
+            {
+                if (applyingDetectedTextEncoding) return;
+
+                userSelectedTextEncoding = true;
+                lblTextEncoding.Text = "Text encoding:";
+            };
+            Controls.Add(lblTextEncoding);
+            Controls.Add(cmbTextEncoding);
+            cmbTextEncoding.BringToFront();
+            lblTextEncoding.BringToFront();
+        }
+
+        private async Task DetectDatabaseCharacterSetAsync()
+        {
+            try
+            {
+                string characterSet = await Task.Run(() =>
+                {
+                    using OracleConnection connection =
+                        new OracleConnection(connectionString);
+                    connection.Open();
+                    using OracleCommand command = new OracleCommand(
+                        "SELECT VALUE FROM NLS_DATABASE_PARAMETERS " +
+                        "WHERE PARAMETER = 'NLS_CHARACTERSET'",
+                        connection);
+                    object? value = command.ExecuteScalar();
+                    return Convert.ToString(value, CultureInfo.InvariantCulture)?.Trim()
+                        ?? throw new InvalidOperationException(
+                            "Oracle returned no NLS_CHARACTERSET value.");
+                });
+
+                if (IsDisposed || Disposing || userSelectedTextEncoding) return;
+
+                if (!OracleCharacterSetCodePages.TryGetValue(
+                    characterSet, out int codePage))
+                {
+                    AppErrorLog.WriteInformation(
+                        $"Oracle database character set '{characterSet}' has no known " +
+                        "Windows/.NET code-page mapping. Text encoding remains on Auto-detect.");
+                    lblTextEncoding.Text = "Text encoding:";
+                    return;
+                }
+
+                for (int i = 0; i < cmbTextEncoding.Items.Count; i++)
+                {
+                    if (cmbTextEncoding.Items[i] is not TextEncodingOption option ||
+                        option.CodePage != codePage)
+                    {
+                        continue;
+                    }
+
+                    TextEncodingOption databaseOption = option with
+                    {
+                        DisplayName =
+                            $"{option.DisplayName} — Oracle {characterSet}"
+                    };
+                    applyingDetectedTextEncoding = true;
+                    cmbTextEncoding.Items[i] = databaseOption;
+                    cmbTextEncoding.SelectedIndex = i;
+                    applyingDetectedTextEncoding = false;
+                    lblTextEncoding.Text = "Database charset:";
+                    AppErrorLog.WriteInformation(
+                        $"Detected Oracle database character set '{characterSet}'; " +
+                        $"selected .NET code page {codePage}.");
+                    return;
+                }
+
+                throw new InvalidOperationException(
+                    $"The .NET encoding for Oracle character set '{characterSet}' " +
+                    $"(code page {codePage}) is not installed.");
+            }
+            catch (Exception ex)
+            {
+                applyingDetectedTextEncoding = false;
+                if (IsDisposed || Disposing) return;
+
+                AppErrorLog.Write(
+                    ex, "Detecting Oracle database character set");
+                if (!userSelectedTextEncoding)
+                {
+                    lblTextEncoding.Text = "Text encoding:";
+                }
+            }
+        }
+
+        private void LayoutMainHeader()
+        {
+            if (lblTextEncoding == null || cmbTextEncoding == null) return;
+
+            const int rightMargin = 10;
+            const int labelWidth = 118;
+            const int gap = 6;
+            int comboWidth = cmbTextEncoding.Width;
+            int comboLeft = ClientSize.Width - rightMargin - comboWidth;
+            int labelLeft = comboLeft - gap - labelWidth;
+            cmbTextEncoding.Location = new Point(comboLeft, 32);
+            cmbTextEncoding.Height = 23;
+            lblTextEncoding.Bounds = new Rectangle(labelLeft, 30, labelWidth, 28);
+            lblTableSummary.Width = Math.Max(120, labelLeft - lblTableSummary.Left - gap);
+        }
+
+        private void InitializeGridLoadingOverlay()
+        {
+            gridLoadingPanel = new Panel
+            {
+                BackColor = ThemeManager.ParseColor(ThemeManager.CurrentProfile.Surface),
+                Visible = false
+            };
+            gridLoadingLabel = new Label
+            {
+                AutoSize = false,
+                Text = "Loading rows...",
+                TextAlign = ContentAlignment.MiddleCenter
+            };
+            gridLoadingProgress = new ProgressBar
+            {
+                MarqueeAnimationSpeed = 30,
+                Style = ProgressBarStyle.Marquee
+            };
+            gridLoadingPanel.Controls.Add(gridLoadingLabel);
+            gridLoadingPanel.Controls.Add(gridLoadingProgress);
+            tabData.Controls.Add(gridLoadingPanel);
+            gridLoadingPanel.BringToFront();
+            gridRows.SizeChanged += (_, _) => LayoutGridLoadingOverlay();
+            tabData.SizeChanged += (_, _) => LayoutGridLoadingOverlay();
+            LayoutGridLoadingOverlay();
+        }
+
+        private void LayoutGridLoadingOverlay()
+        {
+            if (gridLoadingPanel == null) return;
+
+            gridLoadingPanel.Bounds = gridRows.Bounds;
+            int centerX = gridLoadingPanel.ClientSize.Width / 2;
+            int centerY = gridLoadingPanel.ClientSize.Height / 2;
+            int labelWidth = Math.Min(280, Math.Max(0, gridLoadingPanel.ClientSize.Width - 16));
+            gridLoadingLabel.Bounds = new Rectangle(
+                centerX - labelWidth / 2, centerY - 30, labelWidth, 24);
+            gridLoadingProgress.Bounds = new Rectangle(
+                centerX - 90, centerY + 2, 180, 12);
         }
 
         private void LayoutTableToolbar()
@@ -185,8 +444,37 @@ namespace Oraclover
             object? value = cell.Value;
             try
             {
+                if (currentBlobColumns.Contains(columnName))
+                {
+                    if (owningRow.DataBoundItem is not DataRowView rowView)
+                    {
+                        throw new InvalidOperationException(
+                            "The selected grid row is not bound to a database row.");
+                    }
+
+                    DataRow row = rowView.Row;
+                    RowLocator locator = BuildRowLocator(tableName, row);
+                    UseWaitCursor = true;
+                    try
+                    {
+                        PendingBlobEdit? pendingEdit =
+                            FindPendingBlobEdit(row, columnName);
+                        BlobPreview blobContents = pendingEdit == null
+                            ? await LoadBlobContentsAsync(tableName, columnName, locator)
+                            : CreateBlobContents(pendingEdit.Bytes);
+                        ShowBlobContentsWindow(
+                            tableName, columnName, row, locator, blobContents);
+                    }
+                    finally
+                    {
+                        UseWaitCursor = false;
+                    }
+                    return;
+                }
+
                 string contents;
-                if (value is OracleClob or OracleBlob)
+                if (currentLargeObjectColumns.Contains(columnName) ||
+                    value is OracleClob or OracleBlob)
                 {
                     contents = await LoadLargeCellContentsAsync(
                         tableName, owningRow, columnName);
@@ -203,8 +491,13 @@ namespace Oraclover
             }
             catch (Exception ex)
             {
+                AppErrorLog.Write(
+                    ex,
+                    $"Opening cell contents: {tableName}.{columnName}");
                 MessageBox.Show(
-                    $"Unable to open the cell contents: {ex.Message}",
+                    $"Unable to open the cell contents: {ex.Message}" +
+                        $"{Environment.NewLine}{Environment.NewLine}" +
+                        $"Diagnostic details: {AppErrorLog.LogFilePath}",
                     "Cell contents",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
@@ -223,6 +516,24 @@ namespace Oraclover
             }
 
             DataRow row = rowView.Row;
+            RowLocator locator = BuildRowLocator(tableName, row);
+
+            return await Task.Run(() =>
+            {
+                using OracleConnection connection = new OracleConnection(connectionString);
+                connection.Open();
+                using OracleCommand command = new OracleCommand(
+                    $"SELECT {QuoteIdentifier(columnName)} FROM {QuoteIdentifier(tableName)} " +
+                    $"WHERE {string.Join(" AND ", locator.WhereClauses)}",
+                    connection);
+                command.BindByName = true;
+                command.Parameters.AddRange(CloneOracleParameters(locator.Parameters));
+                return FormatCellContents(command.ExecuteScalar());
+            });
+        }
+
+        private RowLocator BuildRowLocator(string tableName, DataRow row)
+        {
             List<string> whereClauses = new List<string>();
             List<OracleParameter> parameters = new List<OracleParameter>();
             foreach (string keyColumn in currentPrimaryKeyColumns)
@@ -251,25 +562,907 @@ namespace Oraclover
 
                 string parameterName = $"rowId{parameters.Count}";
                 whereClauses.Add($"ROWIDTOCHAR(ROWID) = :{parameterName}");
-                OracleParameter rowIdParameter =
-                    new OracleParameter(parameterName, OracleDbType.Varchar2)
-                    {
-                        Value = row[currentRowIdColumnName, DataRowVersion.Original]
-                    };
-                parameters.Add(rowIdParameter);
+                parameters.Add(new OracleParameter(parameterName, OracleDbType.Varchar2)
+                {
+                    Value = row[currentRowIdColumnName, DataRowVersion.Original]
+                });
             }
 
+            return new RowLocator(whereClauses, parameters);
+        }
+
+        private PendingBlobEdit? FindPendingBlobEdit(DataRow row, string columnName)
+        {
+            foreach (PendingBlobEdit edit in pendingBlobEdits)
+            {
+                if (ReferenceEquals(edit.Row, row) &&
+                    string.Equals(
+                        edit.ColumnName, columnName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return edit;
+                }
+            }
+
+            return null;
+        }
+
+        private void StageBlobEdit(
+            DataRow row,
+            string columnName,
+            RowLocator locator,
+            byte[] bytes)
+        {
+            PendingBlobEdit? existing = FindPendingBlobEdit(row, columnName);
+            PendingBlobEdit staged = new PendingBlobEdit(
+                row, columnName, locator, bytes);
+            if (existing == null)
+            {
+                pendingBlobEdits.Add(staged);
+            }
+            else
+            {
+                pendingBlobEdits[pendingBlobEdits.IndexOf(existing)] = staged;
+            }
+        }
+
+        private static OracleParameter[] CloneOracleParameters(
+            IReadOnlyList<OracleParameter> parameters)
+        {
+            OracleParameter[] copies = new OracleParameter[parameters.Count];
+            for (int i = 0; i < parameters.Count; i++)
+            {
+                OracleParameter parameter = parameters[i];
+                copies[i] = new OracleParameter(
+                    parameter.ParameterName, parameter.OracleDbType)
+                {
+                    Direction = parameter.Direction,
+                    Size = parameter.Size,
+                    Value = parameter.Value
+                };
+            }
+
+            return copies;
+        }
+
+        private async Task<BlobPreview> LoadBlobContentsAsync(
+            string tableName,
+            string columnName,
+            RowLocator locator)
+        {
             return await Task.Run(() =>
             {
                 using OracleConnection connection = new OracleConnection(connectionString);
                 connection.Open();
-                using OracleCommand command = new OracleCommand(
-                    $"SELECT {QuoteIdentifier(columnName)} FROM {QuoteIdentifier(tableName)} " +
-                    $"WHERE {string.Join(" AND ", whereClauses)}",
+                using OracleCommand lengthCommand = new OracleCommand(
+                    $"SELECT DBMS_LOB.GETLENGTH({QuoteIdentifier(columnName)}) " +
+                    $"FROM {QuoteIdentifier(tableName)} " +
+                    $"WHERE {string.Join(" AND ", locator.WhereClauses)}",
                     connection);
-                command.BindByName = true;
-                command.Parameters.AddRange(parameters.ToArray());
-                return FormatCellContents(command.ExecuteScalar());
+                lengthCommand.BindByName = true;
+                lengthCommand.Parameters.AddRange(
+                    CloneOracleParameters(locator.Parameters));
+                object? lengthValue = lengthCommand.ExecuteScalar();
+                if (lengthValue == null || lengthValue == DBNull.Value)
+                {
+                    return CreateBlobContents(Array.Empty<byte>());
+                }
+
+                long blobLength = Convert.ToInt64(
+                    lengthValue, CultureInfo.InvariantCulture);
+                if (blobLength > int.MaxValue)
+                {
+                    throw new InvalidOperationException(
+                        $"This BLOB is {blobLength:N0} bytes and is too large to display " +
+                        "in the contents window.");
+                }
+
+                byte[] blobBytes = new byte[(int)blobLength];
+                if (blobBytes.Length == 0)
+                {
+                    return CreateBlobContents(blobBytes);
+                }
+
+                string quotedColumn = QuoteIdentifier(columnName);
+                string whereClause = string.Join(" AND ", locator.WhereClauses);
+                using OracleCommand chunkCommand = new OracleCommand(
+                    $"SELECT RAWTOHEX(DBMS_LOB.SUBSTR({quotedColumn}, " +
+                    $"{BlobSqlChunkSize}, :lobOffset)) " +
+                    $"FROM {QuoteIdentifier(tableName)} WHERE {whereClause}",
+                    connection);
+                chunkCommand.BindByName = true;
+                chunkCommand.Parameters.AddRange(
+                    CloneOracleParameters(locator.Parameters));
+                OracleParameter offsetParameter = chunkCommand.Parameters.Add(
+                    "lobOffset", OracleDbType.Int64);
+
+                int bytesRead = 0;
+                while (bytesRead < blobBytes.Length)
+                {
+                    long offset = bytesRead + 1L;
+                    offsetParameter.Value = offset;
+                    using OracleDataReader reader =
+                        chunkCommand.ExecuteReader(
+                            System.Data.CommandBehavior.SequentialAccess);
+                    if (!reader.Read() || reader.IsDBNull(0))
+                    {
+                        throw new IOException(
+                            $"The BLOB ended unexpectedly after {bytesRead:N0} bytes.");
+                    }
+
+                    byte[] chunk = Convert.FromHexString(reader.GetString(0));
+                    int expectedChunkSize = Math.Min(
+                        blobBytes.Length - bytesRead, BlobSqlChunkSize);
+                    if (chunk.Length != expectedChunkSize)
+                    {
+                        throw new IOException(
+                            $"Expected {expectedChunkSize:N0} BLOB bytes at offset " +
+                            $"{offset:N0}, but received {chunk.Length:N0}.");
+                    }
+
+                    Buffer.BlockCopy(chunk, 0, blobBytes, bytesRead, chunk.Length);
+                    bytesRead += chunk.Length;
+                }
+
+                return CreateBlobContents(blobBytes);
+            });
+        }
+
+        private static BlobPreview CreateBlobContents(byte[] bytes)
+        {
+            if (bytes.Length == 0)
+            {
+                return new BlobPreview(0, bytes, true, "Empty BLOB", "bin", 65001);
+            }
+
+            (string ContentType, string FileExtension)? binaryType =
+                DetectBinaryType(bytes);
+            if (binaryType.HasValue)
+            {
+                return new BlobPreview(
+                    bytes.LongLength,
+                    bytes,
+                    false,
+                    binaryType.Value.ContentType,
+                    binaryType.Value.FileExtension,
+                    null);
+            }
+
+            if (TryDecodeText(
+                bytes, out string text, out string encodingName, out int codePage))
+            {
+                string contentType = DetectTextType(text);
+                string extension = contentType switch
+                {
+                    "XML" => "xml",
+                    "HTML" => "html",
+                    "JSON" => "json",
+                    "RTF" => "rtf",
+                    _ => "txt"
+                };
+                return new BlobPreview(
+                    bytes.LongLength,
+                    bytes,
+                    true,
+                    $"{contentType} ({encodingName})",
+                    extension,
+                    codePage);
+            }
+
+            return new BlobPreview(
+                bytes.LongLength,
+                bytes,
+                false,
+                "Binary / unknown",
+                "bin",
+                null);
+        }
+
+        private static string DecodeBlobText(byte[] bytes, int codePage)
+        {
+            Encoding encoding = Encoding.GetEncoding(
+                codePage,
+                EncoderFallback.ReplacementFallback,
+                DecoderFallback.ReplacementFallback);
+            int startIndex = GetEncodingPreambleLength(bytes, codePage);
+            return encoding.GetString(bytes, startIndex, bytes.Length - startIndex);
+        }
+
+        private int GetSelectedBlobTextCodePage(BlobPreview preview)
+        {
+            if (cmbTextEncoding.SelectedItem is TextEncodingOption option &&
+                option.CodePage.HasValue)
+            {
+                return option.CodePage.Value;
+            }
+
+            return preview.DetectedCodePage ?? 65001;
+        }
+
+        private static int GetEncodingPreambleLength(byte[] bytes, int codePage)
+        {
+            if (codePage == 65001 &&
+                bytes.AsSpan().StartsWith(new byte[] { 0xEF, 0xBB, 0xBF }))
+            {
+                return 3;
+            }
+            if (codePage == 1200 &&
+                bytes.AsSpan().StartsWith(new byte[] { 0xFF, 0xFE }))
+            {
+                return 2;
+            }
+            if (codePage == 1201 &&
+                bytes.AsSpan().StartsWith(new byte[] { 0xFE, 0xFF }))
+            {
+                return 2;
+            }
+
+            return 0;
+        }
+
+        private static (string ContentType, string FileExtension)? DetectBinaryType(
+            byte[] bytes)
+        {
+            if (bytes.AsSpan().StartsWith("%PDF-"u8))
+            {
+                return ("PDF", "pdf");
+            }
+            if (bytes.AsSpan().StartsWith(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }))
+            {
+                return ("PNG image", "png");
+            }
+            if (bytes.AsSpan().StartsWith(new byte[] { 0xFF, 0xD8, 0xFF }))
+            {
+                return ("JPEG image", "jpg");
+            }
+            if (bytes.AsSpan().StartsWith("GIF87a"u8) ||
+                bytes.AsSpan().StartsWith("GIF89a"u8))
+            {
+                return ("GIF image", "gif");
+            }
+            if (bytes.AsSpan().StartsWith(new byte[] { 0x50, 0x4B, 0x03, 0x04 }))
+            {
+                return ("ZIP archive", "zip");
+            }
+            if (bytes.AsSpan().StartsWith(new byte[] { 0x1F, 0x8B }))
+            {
+                return ("GZIP archive", "gz");
+            }
+            if (bytes.AsSpan().StartsWith(new byte[] { 0x49, 0x49, 0x2A, 0x00 }) ||
+                bytes.AsSpan().StartsWith(new byte[] { 0x4D, 0x4D, 0x00, 0x2A }))
+            {
+                return ("TIFF image", "tiff");
+            }
+            return null;
+        }
+
+        private static bool TryDecodeText(
+            byte[] bytes,
+            out string text,
+            out string encodingName,
+            out int codePage)
+        {
+            text = "";
+            encodingName = "";
+            codePage = 65001;
+            if (bytes.Length == 0) return false;
+
+            Encoding encoding;
+            int startIndex;
+            if (bytes.AsSpan().StartsWith(new byte[] { 0xEF, 0xBB, 0xBF }))
+            {
+                encoding = new UTF8Encoding(
+                    encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+                startIndex = 3;
+                encodingName = "UTF-8";
+                codePage = encoding.CodePage;
+            }
+            else if (bytes.AsSpan().StartsWith(new byte[] { 0xFF, 0xFE }))
+            {
+                encoding = new UnicodeEncoding(
+                    bigEndian: false, byteOrderMark: true, throwOnInvalidBytes: true);
+                startIndex = 2;
+                encodingName = "UTF-16 LE";
+                codePage = encoding.CodePage;
+            }
+            else if (bytes.AsSpan().StartsWith(new byte[] { 0xFE, 0xFF }))
+            {
+                encoding = new UnicodeEncoding(
+                    bigEndian: true, byteOrderMark: true, throwOnInvalidBytes: true);
+                startIndex = 2;
+                encodingName = "UTF-16 BE";
+                codePage = encoding.CodePage;
+            }
+            else
+            {
+                encoding = new UTF8Encoding(
+                    encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+                startIndex = 0;
+                encodingName = "UTF-8";
+                codePage = encoding.CodePage;
+            }
+
+            int byteLength = bytes.Length - startIndex;
+            for (int trim = 0; trim <= 3 && trim <= byteLength; trim++)
+            {
+                try
+                {
+                    string decoded = encoding.GetString(
+                        bytes, startIndex, byteLength - trim);
+                    if (!IsMostlyPrintableText(decoded)) return false;
+
+                    text = decoded;
+                    return true;
+                }
+                catch (DecoderFallbackException)
+                {
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsMostlyPrintableText(string text)
+        {
+            if (text.Length == 0) return false;
+
+            foreach (char character in text)
+            {
+                if (char.IsControl(character) &&
+                    character is not '\r' and not '\n' and not '\t' and not '\f')
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static string DetectTextType(string text)
+        {
+            string trimmed = text.TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
+            if (trimmed.StartsWith("<!doctype html", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("<html", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Contains("<html", StringComparison.OrdinalIgnoreCase))
+            {
+                return "HTML";
+            }
+            if (trimmed.StartsWith("{\\rtf", StringComparison.OrdinalIgnoreCase))
+            {
+                return "RTF";
+            }
+            if (trimmed.StartsWith("<?xml", StringComparison.OrdinalIgnoreCase) ||
+                (trimmed.StartsWith('<') && trimmed.IndexOf('>') > 1))
+            {
+                return "XML";
+            }
+            if (trimmed.StartsWith('{') || trimmed.StartsWith('['))
+            {
+                return "JSON or text";
+            }
+
+            return "Text";
+        }
+
+        private void ShowBlobContentsWindow(
+            string tableName,
+            string columnName,
+            DataRow row,
+            RowLocator locator,
+            BlobPreview preview)
+        {
+            bool canEdit = currentTable != null &&
+                ReferenceEquals(row.Table, currentTable) &&
+                string.Equals(currentTableName, tableName, StringComparison.Ordinal) &&
+                !gridRows.ReadOnly;
+            BlobPreview workingPreview = preview;
+            bool hasUnstagedChanges = false;
+            bool updatingContentText = false;
+            bool suppressViewChange = false;
+            bool activeBase64View = !preview.IsText;
+            Form contentsWindow = new Form
+            {
+                FormBorderStyle = FormBorderStyle.Sizable,
+                MaximizeBox = true,
+                MinimizeBox = false,
+                MinimumSize = new Size(480, 320),
+                Size = new Size(900, 600),
+                StartPosition = FormStartPosition.CenterParent,
+                Text = $"{tableName}.{columnName} - BLOB contents"
+            };
+            Label sizeLabel = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 30,
+                Padding = new Padding(8, 0, 0, 0),
+                Text = $"BLOB size: {preview.Length:N0} bytes | Detected: {preview.ContentType}",
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            FlowLayoutPanel viewOptions = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                Height = 36,
+                Padding = new Padding(6, 2, 0, 2),
+                WrapContents = false
+            };
+            RadioButton textViewButton = new RadioButton
+            {
+                Appearance = Appearance.Button,
+                AutoSize = true,
+                Checked = preview.IsText,
+                Text = canEdit ? "Text (editable)" : "Text"
+            };
+            RadioButton base64ViewButton = new RadioButton
+            {
+                Appearance = Appearance.Button,
+                AutoSize = true,
+                Checked = !preview.IsText,
+                Text = canEdit ? "Base64 (editable)" : "Base64"
+            };
+            viewOptions.Controls.Add(textViewButton);
+            viewOptions.Controls.Add(base64ViewButton);
+            TextBox contentTextBox = new TextBox
+            {
+                AcceptsReturn = true,
+                AcceptsTab = true,
+                Dock = DockStyle.Fill,
+                Font = new Font(FontFamily.GenericMonospace, 9F),
+                MaxLength = int.MaxValue,
+                Multiline = true,
+                ReadOnly = !canEdit,
+                ScrollBars = ScrollBars.Both,
+                WordWrap = false,
+                Text = preview.IsText
+                    ? "Converting BLOB to text..."
+                    : "Preparing Base64 view..."
+            };
+            Button saveButton = new Button
+            {
+                AutoSize = true,
+                Text = "Save BLOB..."
+            };
+            Button importButton = new Button
+            {
+                AutoSize = true,
+                Enabled = canEdit,
+                Text = "Import file..."
+            };
+            Button stageButton = new Button
+            {
+                AutoSize = true,
+                Enabled = false,
+                Text = "Stage changes"
+            };
+            FlowLayoutPanel actionButtons = new FlowLayoutPanel
+            {
+                AutoSize = false,
+                Dock = DockStyle.Bottom,
+                Height = 40,
+                FlowDirection = FlowDirection.RightToLeft,
+                Padding = new Padding(6, 4, 6, 2),
+                WrapContents = false
+            };
+            actionButtons.Controls.Add(saveButton);
+            if (canEdit)
+            {
+                actionButtons.Controls.Add(stageButton);
+                actionButtons.Controls.Add(importButton);
+            }
+            async Task DisplayContentsAsync(bool showBase64)
+            {
+                base64ViewButton.Enabled = false;
+                textViewButton.Enabled = false;
+                contentTextBox.ReadOnly = !canEdit;
+                updatingContentText = true;
+                contentTextBox.Text = showBase64
+                    ? "Converting BLOB to Base64..."
+                    : "Converting BLOB to text...";
+                updatingContentText = false;
+                try
+                {
+                    int codePage = GetSelectedBlobTextCodePage(workingPreview);
+                    string contents = await Task.Run(() => showBase64
+                        ? Convert.ToBase64String(workingPreview.Bytes)
+                        : DecodeBlobText(workingPreview.Bytes, codePage));
+                    bool stillSelected = showBase64
+                        ? base64ViewButton.Checked
+                        : textViewButton.Checked;
+                    if (!contentsWindow.IsDisposed && stillSelected)
+                    {
+                        updatingContentText = true;
+                        contentTextBox.Text = contents;
+                        updatingContentText = false;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    updatingContentText = false;
+                    AppErrorLog.Write(
+                        ex,
+                        $"Converting BLOB to {(showBase64 ? "Base64" : "text")}: " +
+                            $"{tableName}.{columnName}");
+                    MessageBox.Show(
+                        contentsWindow,
+                        $"Unable to convert the BLOB: {ex.Message}" +
+                            $"{Environment.NewLine}{Environment.NewLine}" +
+                            $"Diagnostic details: {AppErrorLog.LogFilePath}",
+                        "BLOB conversion failed",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
+                finally
+                {
+                    if (!contentsWindow.IsDisposed)
+                    {
+                        base64ViewButton.Enabled = true;
+                        textViewButton.Enabled = true;
+                    }
+                }
+            }
+
+            textViewButton.CheckedChanged += async (_, _) =>
+            {
+                if (!suppressViewChange && textViewButton.Checked)
+                {
+                    if (hasUnstagedChanges)
+                    {
+                        base64ViewButton.Checked = activeBase64View;
+                        textViewButton.Checked = !activeBase64View;
+                        return;
+                    }
+                    activeBase64View = false;
+                    await DisplayContentsAsync(showBase64: false);
+                }
+            };
+            base64ViewButton.CheckedChanged += async (_, _) =>
+            {
+                if (!suppressViewChange && base64ViewButton.Checked)
+                {
+                    if (hasUnstagedChanges)
+                    {
+                        textViewButton.Checked = !activeBase64View;
+                        base64ViewButton.Checked = activeBase64View;
+                        return;
+                    }
+                    activeBase64View = true;
+                    await DisplayContentsAsync(showBase64: true);
+                }
+            };
+            contentTextBox.TextChanged += (_, _) =>
+            {
+                if (updatingContentText || !contentTextBox.Enabled ||
+                    contentTextBox.ReadOnly)
+                {
+                    return;
+                }
+
+                hasUnstagedChanges = true;
+                stageButton.Enabled = true;
+                saveButton.Enabled = false;
+            };
+            EventHandler encodingChanged = async (_, _) =>
+            {
+                if (!contentsWindow.IsDisposed &&
+                    !hasUnstagedChanges &&
+                    textViewButton.Checked)
+                {
+                    await DisplayContentsAsync(showBase64: false);
+                }
+            };
+            cmbTextEncoding.SelectedIndexChanged += encodingChanged;
+            contentsWindow.FormClosed += (_, _) =>
+                cmbTextEncoding.SelectedIndexChanged -= encodingChanged;
+            importButton.Click += async (_, _) =>
+            {
+                if (hasUnstagedChanges &&
+                    MessageBox.Show(
+                        contentsWindow,
+                        "Importing a file will replace the current unstaged BLOB changes. Continue?",
+                        "Replace unstaged changes",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Warning,
+                        MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                {
+                    return;
+                }
+
+                using OpenFileDialog dialog = new OpenFileDialog
+                {
+                    CheckFileExists = true,
+                    Multiselect = false,
+                    Title = "Import file into BLOB"
+                };
+                if (dialog.ShowDialog(contentsWindow) != DialogResult.OK) return;
+
+                importButton.Enabled = false;
+                stageButton.Enabled = false;
+                try
+                {
+                    byte[] importedBytes = await File.ReadAllBytesAsync(dialog.FileName);
+                    workingPreview = CreateBlobContents(importedBytes);
+                    sizeLabel.Text =
+                        $"BLOB size: {workingPreview.Length:N0} bytes | " +
+                        $"Detected: {workingPreview.ContentType} | " +
+                        $"Imported: {Path.GetFileName(dialog.FileName)}";
+                    hasUnstagedChanges = false;
+                    activeBase64View = !workingPreview.IsText;
+                    suppressViewChange = true;
+                    if (workingPreview.IsText)
+                    {
+                        textViewButton.Checked = true;
+                    }
+                    else
+                    {
+                        base64ViewButton.Checked = true;
+                    }
+                    suppressViewChange = false;
+                    await DisplayContentsAsync(activeBase64View);
+                    hasUnstagedChanges = true;
+                    stageButton.Enabled = true;
+                    saveButton.Enabled = true;
+                }
+                catch (Exception ex)
+                {
+                    suppressViewChange = false;
+                    AppErrorLog.Write(
+                        ex, $"Importing file into BLOB: {tableName}.{columnName}");
+                    MessageBox.Show(
+                        contentsWindow,
+                        $"Unable to import the file: {ex.Message}",
+                        "BLOB import failed",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
+                finally
+                {
+                    if (!contentsWindow.IsDisposed)
+                    {
+                        importButton.Enabled = canEdit;
+                        stageButton.Enabled = canEdit && hasUnstagedChanges;
+                    }
+                }
+            };
+            stageButton.Click += (_, _) =>
+            {
+                try
+                {
+                    if (!ReferenceEquals(currentTable, row.Table) ||
+                        !string.Equals(
+                            currentTableName, tableName, StringComparison.Ordinal) ||
+                        gridRows.ReadOnly)
+                    {
+                        throw new InvalidOperationException(
+                            "Editing is no longer enabled for this table. Reopen the BLOB " +
+                            "contents after enabling table editing.");
+                    }
+
+                    byte[] bytesToStage = workingPreview.Bytes;
+                    if (textViewButton.Checked)
+                    {
+                        int codePage = GetSelectedBlobTextCodePage(workingPreview);
+                        Encoding encoding = Encoding.GetEncoding(
+                            codePage,
+                            EncoderFallback.ExceptionFallback,
+                            DecoderFallback.ExceptionFallback);
+                        byte[] textBytes = encoding.GetBytes(contentTextBox.Text);
+                        int preambleLength =
+                            GetEncodingPreambleLength(workingPreview.Bytes, codePage);
+                        if (preambleLength > 0)
+                        {
+                            bytesToStage = new byte[preambleLength + textBytes.Length];
+                            Buffer.BlockCopy(
+                                workingPreview.Bytes, 0,
+                                bytesToStage, 0, preambleLength);
+                            Buffer.BlockCopy(
+                                textBytes, 0,
+                                bytesToStage, preambleLength, textBytes.Length);
+                        }
+                        else
+                        {
+                            bytesToStage = textBytes;
+                        }
+                    }
+                    else
+                    {
+                        bytesToStage = Convert.FromBase64String(contentTextBox.Text);
+                    }
+
+                    StageBlobEdit(row, columnName, locator, bytesToStage);
+                    workingPreview = CreateBlobContents(bytesToStage);
+                    hasUnstagedChanges = false;
+                    stageButton.Enabled = false;
+                    saveButton.Enabled = true;
+                    sizeLabel.Text =
+                        $"BLOB size: {workingPreview.Length:N0} bytes | " +
+                        $"Detected: {workingPreview.ContentType} | Changes staged";
+                    UpdateActionButtons();
+                    MessageBox.Show(
+                        contentsWindow,
+                        "BLOB changes are staged. Select Commit to save them to the database.",
+                        "BLOB changes staged",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                }
+                catch (Exception ex)
+                {
+                    AppErrorLog.Write(
+                        ex, $"Staging BLOB changes: {tableName}.{columnName}");
+                    MessageBox.Show(
+                        contentsWindow,
+                        $"Unable to stage the BLOB changes: {ex.Message}",
+                        "BLOB edit failed",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
+            };
+            contentsWindow.FormClosing += (_, e) =>
+            {
+                if (hasUnstagedChanges &&
+                    MessageBox.Show(
+                        contentsWindow,
+                        "Discard the unstaged BLOB changes?",
+                        "Unstaged BLOB changes",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Warning,
+                        MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                {
+                    e.Cancel = true;
+                }
+            };
+            saveButton.Click += async (_, _) =>
+            {
+                using SaveFileDialog dialog = new SaveFileDialog
+                {
+                    AddExtension = true,
+                    DefaultExt = workingPreview.FileExtension,
+                    FileName = $"{tableName}_{columnName}.{workingPreview.FileExtension}",
+                    Filter = $"{workingPreview.ContentType} (*.{workingPreview.FileExtension})|*.{workingPreview.FileExtension}|All files (*.*)|*.*",
+                    OverwritePrompt = true
+                };
+                if (dialog.ShowDialog(contentsWindow) != DialogResult.OK) return;
+
+                saveButton.Enabled = false;
+                try
+                {
+                    await File.WriteAllBytesAsync(
+                        dialog.FileName, workingPreview.Bytes);
+                    MessageBox.Show(
+                        contentsWindow,
+                        "The BLOB was saved successfully.",
+                        "BLOB saved",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                }
+                catch (Exception ex)
+                {
+                    AppErrorLog.Write(
+                        ex, $"Saving BLOB: {tableName}.{columnName}");
+                    MessageBox.Show(
+                        contentsWindow,
+                        $"Unable to save the BLOB: {ex.Message}" +
+                            $"{Environment.NewLine}{Environment.NewLine}" +
+                            $"Diagnostic details: {AppErrorLog.LogFilePath}",
+                        "BLOB save failed",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
+                finally
+                {
+                    if (!contentsWindow.IsDisposed) saveButton.Enabled = true;
+                }
+            };
+
+            contentsWindow.Controls.Add(contentTextBox);
+            contentsWindow.Controls.Add(viewOptions);
+            contentsWindow.Controls.Add(sizeLabel);
+            contentsWindow.Controls.Add(actionButtons);
+            ThemeManager.Apply(contentsWindow, ThemeManager.CurrentProfile);
+            contentsWindow.Show(this);
+            if (preview.IsText)
+            {
+                textViewButton.Checked = false;
+                textViewButton.Checked = true;
+            }
+            else
+            {
+                base64ViewButton.Checked = false;
+                base64ViewButton.Checked = true;
+            }
+        }
+
+        private async Task SaveBlobToFileAsync(
+            string tableName,
+            string columnName,
+            RowLocator locator,
+            string filePath)
+        {
+            await Task.Run(() =>
+            {
+                string fullPath = Path.GetFullPath(filePath);
+                string directory = Path.GetDirectoryName(fullPath)
+                    ?? throw new InvalidOperationException(
+                        "The selected file path does not have a parent directory.");
+                string temporaryPath = Path.Combine(
+                    directory, $".{Guid.NewGuid():N}.oraclover.tmp");
+                try
+                {
+                    using OracleConnection connection =
+                        new OracleConnection(connectionString);
+                    connection.Open();
+                    string quotedColumn = QuoteIdentifier(columnName);
+                    string whereClause = string.Join(" AND ", locator.WhereClauses);
+                    using OracleCommand lengthCommand = new OracleCommand(
+                        $"SELECT DBMS_LOB.GETLENGTH({quotedColumn}) " +
+                        $"FROM {QuoteIdentifier(tableName)} WHERE {whereClause}",
+                        connection);
+                    lengthCommand.BindByName = true;
+                    lengthCommand.Parameters.AddRange(
+                        CloneOracleParameters(locator.Parameters));
+
+                    object? lengthValue = lengthCommand.ExecuteScalar();
+                    if (lengthValue == null || lengthValue == DBNull.Value)
+                    {
+                        throw new InvalidOperationException("The selected BLOB value is NULL.");
+                    }
+                    long expectedLength = Convert.ToInt64(
+                        lengthValue, CultureInfo.InvariantCulture);
+
+                    using OracleCommand chunkCommand = new OracleCommand(
+                        $"SELECT RAWTOHEX(DBMS_LOB.SUBSTR({quotedColumn}, " +
+                        $"{BlobSqlChunkSize}, :lobOffset)) " +
+                        $"FROM {QuoteIdentifier(tableName)} WHERE {whereClause}",
+                        connection);
+                    chunkCommand.BindByName = true;
+                    chunkCommand.Parameters.AddRange(
+                        CloneOracleParameters(locator.Parameters));
+                    OracleParameter offsetParameter = chunkCommand.Parameters.Add(
+                        "lobOffset", OracleDbType.Int64);
+
+                    using FileStream output = new FileStream(
+                        temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                    long bytesWritten = 0;
+                    while (bytesWritten < expectedLength)
+                    {
+                        long offset = bytesWritten + 1;
+                        offsetParameter.Value = offset;
+                        using OracleDataReader reader =
+                            chunkCommand.ExecuteReader(
+                                System.Data.CommandBehavior.SequentialAccess);
+                        if (!reader.Read() || reader.IsDBNull(0))
+                        {
+                            throw new IOException(
+                                $"The BLOB ended unexpectedly after {bytesWritten:N0} bytes.");
+                        }
+                        byte[] chunk = Convert.FromHexString(reader.GetString(0));
+
+                        long remainingBytes = expectedLength - bytesWritten;
+                        int expectedChunkSize = (int)Math.Min(
+                            remainingBytes, BlobSqlChunkSize);
+                        if (chunk.Length != expectedChunkSize)
+                        {
+                            throw new IOException(
+                                $"Expected {expectedChunkSize:N0} BLOB bytes at offset " +
+                                $"{offset:N0}, but received {chunk.Length:N0}.");
+                        }
+
+                        output.Write(chunk, 0, chunk.Length);
+                        bytesWritten += chunk.Length;
+                    }
+
+                    output.Flush();
+                    if (bytesWritten != expectedLength)
+                    {
+                        throw new IOException(
+                            $"Only {bytesWritten:N0} of {expectedLength:N0} BLOB bytes " +
+                            "were read; the incomplete file was discarded.");
+                    }
+
+                    output.Close();
+                    File.Move(temporaryPath, fullPath, overwrite: true);
+                }
+                finally
+                {
+                    if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
+                }
             });
         }
 
@@ -340,9 +1533,14 @@ namespace Oraclover
             MenuStrip menuStrip = new MenuStrip();
             ToolStripMenuItem diagnosticsMenu = new ToolStripMenuItem("Diagnostics");
             ToolStripMenuItem sqlWorksheetItem = new ToolStripMenuItem("SQL Worksheet...");
-            ToolStripMenuItem invalidObjectsItem = new ToolStripMenuItem("Invalid Objects");
+            ToolStripMenuItem invalidObjectsMenu = new ToolStripMenuItem("Invalid Objects");
+            ToolStripMenuItem viewInvalidObjectsItem =
+                new ToolStripMenuItem("View invalid objects");
+            ToolStripMenuItem recompileInvalidObjectsItem =
+                new ToolStripMenuItem("Recompile invalid objects...");
             ToolStripMenuItem databaseLocksItem = new ToolStripMenuItem("Blocking Sessions");
             ToolStripMenuItem sessionsItem = new ToolStripMenuItem("Current User Sessions");
+            ToolStripMenuItem openErrorLogItem = new ToolStripMenuItem("Open Error Log");
             ToolStripMenuItem objectsMenu = new ToolStripMenuItem("Objects");
             ToolStripMenuItem browseObjectsItem =
                 new ToolStripMenuItem("Browse User Objects (read-only)...");
@@ -395,7 +1593,7 @@ namespace Oraclover
                 browser.FormClosed += (_, _) => openObjectBrowsers.Remove(browser);
                 browser.Show(this);
             };
-            invalidObjectsItem.Click += (_, _) => ShowDiagnostic(
+            viewInvalidObjectsItem.Click += (_, _) => ShowDiagnostic(
                 "Invalid Objects",
                 "SELECT o.OBJECT_NAME, o.OBJECT_TYPE, o.STATUS, " +
                 "e.LINE, e.POSITION, e.TEXT AS ERROR_TEXT " +
@@ -403,6 +1601,8 @@ namespace Oraclover
                 "LEFT JOIN USER_ERRORS e ON e.NAME = o.OBJECT_NAME AND e.TYPE = o.OBJECT_TYPE " +
                 "WHERE o.STATUS = 'INVALID' " +
                 "ORDER BY o.OBJECT_TYPE, o.OBJECT_NAME, e.SEQUENCE");
+            recompileInvalidObjectsItem.Click += async (_, _) =>
+                await RecompileInvalidObjectsAsync(recompileInvalidObjectsItem);
             databaseLocksItem.Click += (_, _) => ShowDiagnostic(
                 "Blocking Sessions",
                 "SELECT w.SID AS WAITING_SID, w.SERIAL# AS WAITING_SERIAL, " +
@@ -420,12 +1620,39 @@ namespace Oraclover
                 "FROM V$SESSION " +
                 "WHERE USERNAME = SYS_CONTEXT('USERENV', 'SESSION_USER') " +
                 "ORDER BY LOGON_TIME DESC");
+            openErrorLogItem.Click += (_, _) =>
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = AppErrorLog.LogFilePath,
+                        UseShellExecute = true
+                    });
+                }
+                catch (Exception ex)
+                {
+                    AppErrorLog.Write(ex, "Opening the error log");
+                    MessageBox.Show(
+                        this,
+                        $"Unable to open the error log. Its path is:{Environment.NewLine}" +
+                            AppErrorLog.LogFilePath + Environment.NewLine + Environment.NewLine +
+                            ex.Message,
+                        "Error Log",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
+            };
 
             diagnosticsMenu.DropDownItems.Add(sqlWorksheetItem);
             diagnosticsMenu.DropDownItems.Add(new ToolStripSeparator());
-            diagnosticsMenu.DropDownItems.Add(invalidObjectsItem);
+            invalidObjectsMenu.DropDownItems.Add(viewInvalidObjectsItem);
+            invalidObjectsMenu.DropDownItems.Add(recompileInvalidObjectsItem);
+            diagnosticsMenu.DropDownItems.Add(invalidObjectsMenu);
             diagnosticsMenu.DropDownItems.Add(databaseLocksItem);
             diagnosticsMenu.DropDownItems.Add(sessionsItem);
+            diagnosticsMenu.DropDownItems.Add(new ToolStripSeparator());
+            diagnosticsMenu.DropDownItems.Add(openErrorLogItem);
             objectsMenu.DropDownItems.Add(browseObjectsItem);
             windowMenu.DropDownItems.Add(newBrowserWindowItem);
             menuStrip.Items.Add(windowMenu);
@@ -438,6 +1665,91 @@ namespace Oraclover
             MainMenuStrip = menuStrip;
             Controls.Add(menuStrip);
             Controls.SetChildIndex(menuStrip, 0);
+        }
+
+        private async Task RecompileInvalidObjectsAsync(
+            ToolStripMenuItem recompileMenuItem)
+        {
+            if (MessageBox.Show(
+                    this,
+                    "Attempt to recompile all invalid objects owned by the connected user? " +
+                    "Objects that still have compilation errors will remain invalid.",
+                    "Recompile invalid objects",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            {
+                return;
+            }
+
+            recompileMenuItem.Enabled = false;
+            UseWaitCursor = true;
+            try
+            {
+                int remainingInvalidObjects = await Task.Run(() =>
+                {
+                    using OracleConnection connection =
+                        new OracleConnection(connectionString);
+                    connection.Open();
+                    using OracleCommand compileCommand = new OracleCommand(
+                        "BEGIN " +
+                        "DBMS_UTILITY.COMPILE_SCHEMA(" +
+                        "schema => USER, compile_all => FALSE, reuse_settings => TRUE); " +
+                        "END;",
+                        connection)
+                    {
+                        CommandTimeout = 0
+                    };
+                    compileCommand.ExecuteNonQuery();
+
+                    using OracleCommand countCommand = new OracleCommand(
+                        "SELECT COUNT(*) FROM USER_OBJECTS WHERE STATUS = 'INVALID'",
+                        connection);
+                    return Convert.ToInt32(
+                        countCommand.ExecuteScalar(), CultureInfo.InvariantCulture);
+                });
+
+                MessageBox.Show(
+                    this,
+                    remainingInvalidObjects == 0
+                        ? "Recompilation completed. No invalid objects remain."
+                        : $"Recompilation completed. {remainingInvalidObjects:N0} " +
+                            "invalid object(s) remain; review their compilation errors.",
+                    "Recompilation complete",
+                    MessageBoxButtons.OK,
+                    remainingInvalidObjects == 0
+                        ? MessageBoxIcon.Information
+                        : MessageBoxIcon.Warning);
+                ShowDiagnostic(
+                    "Invalid Objects",
+                    "SELECT o.OBJECT_NAME, o.OBJECT_TYPE, o.STATUS, " +
+                    "e.LINE, e.POSITION, e.TEXT AS ERROR_TEXT " +
+                    "FROM USER_OBJECTS o " +
+                    "LEFT JOIN USER_ERRORS e ON e.NAME = o.OBJECT_NAME " +
+                    "AND e.TYPE = o.OBJECT_TYPE " +
+                    "WHERE o.STATUS = 'INVALID' " +
+                    "ORDER BY o.OBJECT_TYPE, o.OBJECT_NAME, e.SEQUENCE");
+            }
+            catch (Exception ex)
+            {
+                AppErrorLog.Write(ex, "Recompiling invalid objects");
+                MessageBox.Show(
+                    this,
+                    $"Unable to recompile invalid objects: {ex.Message}" +
+                        $"{Environment.NewLine}{Environment.NewLine}" +
+                        $"Diagnostic details: {AppErrorLog.LogFilePath}",
+                    "Recompilation failed",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+            finally
+            {
+                if (!IsDisposed && !Disposing)
+                {
+                    recompileMenuItem.Enabled = true;
+                    UseWaitCursor = false;
+                }
+            }
         }
 
         private void ShowDiagnostic(string title, string query)
@@ -479,6 +1791,7 @@ namespace Oraclover
             }
             catch (Exception ex)
             {
+                AppErrorLog.Write(ex, $"Loading diagnostic: {title}");
                 MessageBox.Show($"Unable to load {title}: {ex.Message}", title,
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
@@ -525,7 +1838,8 @@ namespace Oraclover
                 UpdateConnectionStatus(isConnected);
                 if (!wasConnected && isConnected)
                 {
-                    LoadTables(preserveSelection: true);
+                    _ = DetectDatabaseCharacterSetAsync();
+                    await LoadTablesAsync(preserveSelection: true);
                 }
             }
             finally
@@ -537,6 +1851,13 @@ namespace Oraclover
         private void ApplyThemeProfile()
         {
             ThemeManager.Apply(this, ThemeManager.CurrentProfile);
+            if (gridLoadingPanel != null)
+            {
+                gridLoadingPanel.BackColor = ThemeManager.ParseColor(
+                    ThemeManager.CurrentProfile.Surface);
+                gridLoadingLabel.ForeColor = ThemeManager.ParseColor(
+                    ThemeManager.CurrentProfile.Foreground);
+            }
             lstTables.ItemHeight = Math.Max(36, lstTables.Font.Height * 2 + 8);
             UpdateConnectionStatus(isConnected);
             tabTableView.Invalidate();
@@ -607,56 +1928,181 @@ namespace Oraclover
             tabHeaderFill.BringToFront();
         }
 
-        private void LoadTables(bool preserveSelection = false)
+        private async Task LoadTablesAsync(bool preserveSelection = false)
         {
+            int requestVersion = ++tableListRequestVersion;
             try
             {
-                allTables.Clear();
-                lstTables.Items.Clear();
-
-                using OracleConnection connection = new OracleConnection(connectionString);
-                connection.Open();
-                using OracleCommand command = new OracleCommand(
-                    "WITH table_segments AS (" +
-                    "SELECT SEGMENT_NAME AS TABLE_NAME, SUM(BYTES) AS ALLOCATED_BYTES " +
-                    "FROM USER_SEGMENTS WHERE SEGMENT_TYPE IN " +
-                    "('TABLE', 'TABLE PARTITION', 'TABLE SUBPARTITION') " +
-                    "GROUP BY SEGMENT_NAME), " +
-                    "lob_segments AS (" +
-                    "SELECT l.TABLE_NAME, SUM(s.BYTES) AS ALLOCATED_BYTES " +
-                    "FROM USER_LOBS l JOIN USER_SEGMENTS s " +
-                    "ON s.SEGMENT_NAME IN (l.SEGMENT_NAME, l.INDEX_NAME) " +
-                    "GROUP BY l.TABLE_NAME), " +
-                    "all_segments AS (" +
-                    "SELECT TABLE_NAME, ALLOCATED_BYTES FROM table_segments " +
-                    "UNION ALL SELECT TABLE_NAME, ALLOCATED_BYTES FROM lob_segments) " +
-                    "SELECT t.TABLE_NAME, t.NUM_ROWS, NVL(SUM(s.ALLOCATED_BYTES), 0) " +
-                    "FROM USER_TABLES t LEFT JOIN all_segments s " +
-                    "ON s.TABLE_NAME = t.TABLE_NAME " +
-                    "GROUP BY t.TABLE_NAME, t.NUM_ROWS ORDER BY t.TABLE_NAME",
-                    connection);
-                using OracleDataReader reader = command.ExecuteReader();
-                while (reader.Read())
+                List<TableListEntry> tables = await Task.Run(() =>
                 {
-                    string tableName = reader.GetString(0);
-                    long? estimatedRowCount = reader.IsDBNull(1)
-                        ? null
-                        : reader.GetInt64(1);
-                    long allocatedBytes = reader.GetInt64(2);
-                    TableListEntry tableEntry = new TableListEntry(
-                        tableName, estimatedRowCount, allocatedBytes);
-                    allTables.Add(tableEntry);
-                    lstTables.Items.Add(tableEntry);
+                    List<TableListEntry> loadedTables = new List<TableListEntry>();
+                    using OracleConnection connection = new OracleConnection(connectionString);
+                    connection.Open();
+                    using OracleCommand command = new OracleCommand(
+                        "SELECT TABLE_NAME FROM USER_TABLES ORDER BY TABLE_NAME",
+                        connection);
+                    using OracleDataReader reader = command.ExecuteReader();
+                    while (reader.Read())
+                    {
+                        loadedTables.Add(new TableListEntry(
+                            reader.GetString(0), null, null, false));
+                    }
+                    return loadedTables;
+                });
+
+                if (IsDisposed || Disposing || requestVersion != tableListRequestVersion)
+                {
+                    return;
+                }
+
+                allTables.Clear();
+                allTables.AddRange(tables);
+                lstTables.BeginUpdate();
+                try
+                {
+                    lstTables.Items.Clear();
+                    foreach (TableListEntry table in tables)
+                    {
+                        lstTables.Items.Add(table);
+                    }
+                }
+                finally
+                {
+                    lstTables.EndUpdate();
                 }
 
                 if (preserveSelection) RestoreTableSelection();
+                _ = LoadTableStatisticsAsync(requestVersion);
             }
             catch (Exception ex)
             {
+                if (IsDisposed || Disposing ||
+                    requestVersion != tableListRequestVersion) return;
+
+                AppErrorLog.Write(ex, "Loading table names");
                 isConnected = false;
                 UpdateConnectionStatus(false);
                 MessageBox.Show($"Error loading tables: {ex.Message}", "Error",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private async Task LoadTableStatisticsAsync(int requestVersion)
+        {
+            try
+            {
+                Dictionary<string, TableStatistics> statistics = await Task.Run(() =>
+                {
+                    Dictionary<string, TableStatistics> loadedStatistics =
+                        new Dictionary<string, TableStatistics>(
+                            StringComparer.OrdinalIgnoreCase);
+                    using OracleConnection connection = new OracleConnection(connectionString);
+                    connection.Open();
+                    using OracleCommand command = new OracleCommand(
+                        "WITH table_segments AS (" +
+                        "SELECT SEGMENT_NAME AS TABLE_NAME, SUM(BYTES) AS ALLOCATED_BYTES " +
+                        "FROM USER_SEGMENTS WHERE SEGMENT_TYPE IN " +
+                        "('TABLE', 'TABLE PARTITION', 'TABLE SUBPARTITION') " +
+                        "GROUP BY SEGMENT_NAME), " +
+                        "lob_segments AS (" +
+                        "SELECT l.TABLE_NAME, SUM(s.BYTES) AS ALLOCATED_BYTES " +
+                        "FROM USER_LOBS l JOIN USER_SEGMENTS s " +
+                        "ON s.SEGMENT_NAME IN (l.SEGMENT_NAME, l.INDEX_NAME) " +
+                        "GROUP BY l.TABLE_NAME), " +
+                        "all_segments AS (" +
+                        "SELECT TABLE_NAME, ALLOCATED_BYTES FROM table_segments " +
+                        "UNION ALL SELECT TABLE_NAME, ALLOCATED_BYTES FROM lob_segments) " +
+                        "SELECT t.TABLE_NAME, t.NUM_ROWS, NVL(SUM(s.ALLOCATED_BYTES), 0) " +
+                        "FROM USER_TABLES t LEFT JOIN all_segments s " +
+                        "ON s.TABLE_NAME = t.TABLE_NAME " +
+                        "GROUP BY t.TABLE_NAME, t.NUM_ROWS ORDER BY t.TABLE_NAME",
+                        connection);
+                    using OracleDataReader reader = command.ExecuteReader();
+                    while (reader.Read())
+                    {
+                        string tableName = reader.GetString(0);
+                        long? estimatedRowCount = reader.IsDBNull(1)
+                            ? null
+                            : reader.GetInt64(1);
+                        loadedStatistics[tableName] = new TableStatistics(
+                            estimatedRowCount, reader.GetInt64(2));
+                    }
+                    return loadedStatistics;
+                });
+
+                if (IsDisposed || Disposing || requestVersion != tableListRequestVersion)
+                {
+                    return;
+                }
+
+                UpdateTableListStatistics(requestVersion, statistics, failed: false);
+            }
+            catch (Exception ex)
+            {
+                if (IsDisposed || Disposing ||
+                    requestVersion != tableListRequestVersion) return;
+
+                AppErrorLog.Write(ex, "Loading table row-count and size statistics");
+                UpdateTableListStatistics(
+                    requestVersion,
+                    new Dictionary<string, TableStatistics>(
+                        StringComparer.OrdinalIgnoreCase),
+                    failed: true);
+                MessageBox.Show(
+                    $"Error loading table row counts and sizes: {ex.Message}",
+                    "Error",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+        }
+
+        private void UpdateTableListStatistics(
+            int requestVersion,
+            IReadOnlyDictionary<string, TableStatistics> statistics,
+            bool failed)
+        {
+            if (requestVersion != tableListRequestVersion) return;
+
+            Dictionary<string, TableListEntry> updatedTables =
+                new Dictionary<string, TableListEntry>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < allTables.Count; i++)
+            {
+                TableListEntry table = allTables[i];
+                TableListEntry updated;
+                if (statistics.TryGetValue(table.TableName, out TableStatistics? tableStatistics))
+                {
+                    updated = new TableListEntry(
+                        table.TableName,
+                        tableStatistics.EstimatedRowCount,
+                        tableStatistics.AllocatedBytes,
+                        true);
+                }
+                else
+                {
+                    updated = new TableListEntry(
+                        table.TableName, null, failed ? null : 0, true);
+                }
+
+                allTables[i] = updated;
+                updatedTables.Add(updated.TableName, updated);
+            }
+
+            lstTables.BeginUpdate();
+            try
+            {
+                for (int i = 0; i < lstTables.Items.Count; i++)
+                {
+                    if (lstTables.Items[i] is not TableListEntry visibleTable) continue;
+                    if (updatedTables.TryGetValue(
+                        visibleTable.TableName, out TableListEntry? updated))
+                    {
+                        lstTables.Items[i] = updated;
+                    }
+                }
+            }
+            finally
+            {
+                lstTables.EndUpdate();
             }
         }
 
@@ -712,6 +2158,8 @@ namespace Oraclover
             tableToolbar.Enabled = false;
             actionPanel.Enabled = false;
             gridRows.Enabled = false;
+            gridLoadingPanel.Visible = true;
+            gridLoadingPanel.BringToFront();
             UseWaitCursor = true;
             lblTableInfo.Text = $"Loading {tableName}...";
 
@@ -722,6 +2170,8 @@ namespace Oraclover
                     DataTable table = new DataTable();
                     List<string> primaryKeyColumns;
                     List<string> foreignKeyColumns;
+                    List<string> largeObjectColumns = new List<string>();
+                    List<string> blobColumns = new List<string>();
                     string? rowIdColumnName = null;
                     bool hasMoreRows = false;
 
@@ -731,19 +2181,39 @@ namespace Oraclover
 
                         (primaryKeyColumns, foreignKeyColumns) =
                             LoadKeyColumns(connection, tableName);
-                        string selectFrom;
+                        List<(string ColumnName, string DataType)> columns =
+                            LoadTableColumns(connection, tableName);
+                        List<string> selectColumns = new List<string>(columns.Count + 1);
+                        foreach ((string columnName, string dataType) in columns)
+                        {
+                            if (IsLargeObjectDataType(dataType))
+                            {
+                                largeObjectColumns.Add(columnName);
+                                if (dataType == "BLOB") blobColumns.Add(columnName);
+                                string lobIndicator = dataType == "BLOB"
+                                    ? "BLOB - right-click to view"
+                                    : "CLOB - right-click to view";
+                                selectColumns.Add(
+                                    $"CASE WHEN t.{QuoteIdentifier(columnName)} IS NULL " +
+                                    $"THEN CAST(NULL AS VARCHAR2(30)) ELSE '{lobIndicator}' END " +
+                                    $"AS {QuoteIdentifier(columnName)}");
+                            }
+                            else
+                            {
+                                selectColumns.Add($"t.{QuoteIdentifier(columnName)}");
+                            }
+                        }
+
                         if (primaryKeyColumns.Count == 0)
                         {
-                            rowIdColumnName =
-                                $"ORACLOVER_ROWID_{Guid.NewGuid():N}".ToUpperInvariant();
-                            selectFrom =
-                                $"SELECT t.*, ROWIDTOCHAR(t.ROWID) AS {QuoteIdentifier(rowIdColumnName)} " +
-                                $"FROM {QuoteIdentifier(tableName)} t";
+                            string rowIdSuffix = Guid.NewGuid().ToString("N").ToUpperInvariant();
+                            rowIdColumnName = $"ORC_RID_{rowIdSuffix[..22]}";
+                            selectColumns.Add(
+                                $"ROWIDTOCHAR(t.ROWID) AS {QuoteIdentifier(rowIdColumnName)}");
                         }
-                        else
-                        {
-                            selectFrom = $"SELECT * FROM {QuoteIdentifier(tableName)}";
-                        }
+                        string selectFrom =
+                            $"SELECT {string.Join(", ", selectColumns)} " +
+                            $"FROM {QuoteIdentifier(tableName)} t";
 
                         string whereClause = previousWhereFilter.Length == 0
                             ? ""
@@ -789,6 +2259,8 @@ namespace Oraclover
                         Table: table,
                         PrimaryKeyColumns: primaryKeyColumns,
                         ForeignKeyColumns: foreignKeyColumns,
+                        LargeObjectColumns: largeObjectColumns,
+                        BlobColumns: blobColumns,
                         RowIdColumnName: rowIdColumnName,
                         HasMoreRows: hasMoreRows);
                 });
@@ -803,8 +2275,13 @@ namespace Oraclover
                 loadingMetadata.Clear();
                 currentPrimaryKeyColumns = loaded.PrimaryKeyColumns;
                 currentForeignKeyColumns = loaded.ForeignKeyColumns;
+                currentLargeObjectColumns = new HashSet<string>(
+                    loaded.LargeObjectColumns, StringComparer.OrdinalIgnoreCase);
+                currentBlobColumns = new HashSet<string>(
+                    loaded.BlobColumns, StringComparer.OrdinalIgnoreCase);
                 currentRowIdColumnName = loaded.RowIdColumnName;
                 editingWithoutPrimaryKey = false;
+                pendingBlobEdits.Clear();
                 gridConstraints.DataSource = null;
                 gridTriggers.DataSource = null;
                 gridIndexes.DataSource = null;
@@ -826,6 +2303,7 @@ namespace Oraclover
             catch (Exception ex)
             {
                 if (IsDisposed || Disposing) return;
+                AppErrorLog.Write(ex, $"Loading table data: {tableName}");
                 RestoreTableSelection();
                 MessageBox.Show($"Error loading table {tableName}: {ex.Message}", "Error",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -839,6 +2317,8 @@ namespace Oraclover
                     tableToolbar.Enabled = toolbarWasEnabled;
                     actionPanel.Enabled = actionsWereEnabled;
                     gridRows.Enabled = gridWasEnabled;
+                    gridLoadingPanel.Visible = false;
+                    gridRows.Invalidate();
                     UseWaitCursor = false;
                 }
             }
@@ -861,7 +2341,9 @@ namespace Oraclover
             BindRowsGrid(table);
             foreach (DataGridViewColumn column in gridRows.Columns)
             {
-                column.SortMode = DataGridViewColumnSortMode.Programmatic;
+                column.SortMode = currentLargeObjectColumns.Contains(column.DataPropertyName)
+                    ? DataGridViewColumnSortMode.NotSortable
+                    : DataGridViewColumnSortMode.Programmatic;
                 column.HeaderCell.SortGlyphDirection = SortOrder.None;
             }
             UpdateSortGlyphs();
@@ -959,6 +2441,33 @@ namespace Oraclover
             return (primaryKeyColumns, foreignKeyColumns);
         }
 
+        private static List<(string ColumnName, string DataType)> LoadTableColumns(
+            OracleConnection connection,
+            string tableName)
+        {
+            List<(string ColumnName, string DataType)> columns =
+                new List<(string ColumnName, string DataType)>();
+            using OracleCommand command = new OracleCommand(
+                "SELECT COLUMN_NAME, DATA_TYPE FROM USER_TAB_COLUMNS " +
+                "WHERE TABLE_NAME = :tableName ORDER BY COLUMN_ID",
+                connection);
+            command.BindByName = true;
+            command.Parameters.Add("tableName", OracleDbType.Varchar2).Value = tableName;
+
+            using OracleDataReader reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                columns.Add((reader.GetString(0), reader.GetString(1)));
+            }
+
+            return columns;
+        }
+
+        private static bool IsLargeObjectDataType(string dataType)
+        {
+            return dataType is "BLOB" or "CLOB" or "NCLOB";
+        }
+
         private void TabTableView_SelectedIndexChanged(object? sender, EventArgs e)
         {
             _ = LoadSelectedMetadataAsync();
@@ -997,6 +2506,7 @@ namespace Oraclover
             {
                 if (!IsCurrentTableRequest(tableName, requestVersion)) return;
 
+                AppErrorLog.Write(ex, $"Counting rows in table: {tableName}");
                 MessageBox.Show(
                     $"The first {MaximumLoadedRows} rows loaded, but the exact table row count " +
                         $"could not be retrieved: {ex.Message}",
@@ -1062,6 +2572,10 @@ namespace Oraclover
                     return;
                 }
 
+                AppErrorLog.Write(
+                    ex,
+                    $"Loading metadata for {tableName} tab " +
+                        $"{tabTableView.SelectedTab?.Text ?? "unknown"}");
                 MessageBox.Show(
                     $"Unable to load {tabTableView.SelectedTab?.Text ?? "table"} metadata: {ex.Message}",
                     "Table metadata",
@@ -1182,8 +2696,9 @@ namespace Oraclover
                 bool isPrimaryKey = primaryKeys.Contains(column.Name);
                 bool isForeignKey = foreignKeys.Contains(column.Name);
                 DataColumn? dataColumn = currentTable?.Columns[column.DataPropertyName];
-                bool isLargeObject = dataColumn != null &&
-                    IsLargeObjectType(dataColumn.DataType);
+                bool isLargeObject = currentLargeObjectColumns.Contains(
+                    column.DataPropertyName) ||
+                    dataColumn != null && IsLargeObjectType(dataColumn.DataType);
                 column.ReadOnly = isPrimaryKey || isLargeObject ||
                     string.Equals(column.Name, currentRowIdColumnName, StringComparison.OrdinalIgnoreCase);
 
@@ -1214,7 +2729,7 @@ namespace Oraclover
 
             DataRow[] changedRows = currentTable.Select(
                 null, null, DataViewRowState.ModifiedCurrent);
-            if (changedRows.Length == 0) return;
+            if (changedRows.Length == 0 && pendingBlobEdits.Count == 0) return;
 
             try
             {
@@ -1230,8 +2745,20 @@ namespace Oraclover
                             currentPrimaryKeyColumns, currentRowIdColumnName, row);
                     }
 
+                    foreach (PendingBlobEdit edit in pendingBlobEdits)
+                    {
+                        UpdateBlob(
+                            connection,
+                            transaction,
+                            currentTableName,
+                            edit.ColumnName,
+                            edit.Locator,
+                            edit.Bytes);
+                    }
+
                     transaction.Commit();
                     currentTable.AcceptChanges();
+                    pendingBlobEdits.Clear();
                     UpdateTableInfo();
                     UpdateActionButtons();
                     MessageBox.Show("Changes committed.", "Commit complete",
@@ -1239,6 +2766,7 @@ namespace Oraclover
                 }
                 catch (Exception ex)
                 {
+                    AppErrorLog.Write(ex, $"Committing changes to table: {currentTableName}");
                     string message = ex.Message;
                     try
                     {
@@ -1246,6 +2774,9 @@ namespace Oraclover
                     }
                     catch (Exception rollbackException)
                     {
+                        AppErrorLog.Write(
+                            rollbackException,
+                            $"Rolling back failed commit for table: {currentTableName}");
                         message += $"{Environment.NewLine}Rollback failed: {rollbackException.Message}";
                     }
 
@@ -1255,6 +2786,7 @@ namespace Oraclover
             }
             catch (Exception ex)
             {
+                AppErrorLog.Write(ex, $"Committing changes to table: {currentTableName}");
                 MessageBox.Show($"Unable to commit changes: {ex.Message}", "Commit failed",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
@@ -1339,12 +2871,44 @@ namespace Oraclover
             }
         }
 
+        private static void UpdateBlob(
+            OracleConnection connection,
+            OracleTransaction transaction,
+            string tableName,
+            string columnName,
+            RowLocator locator,
+            byte[] bytes)
+        {
+            using OracleCommand command = new OracleCommand(
+                $"UPDATE {QuoteIdentifier(tableName)} " +
+                $"SET {QuoteIdentifier(columnName)} = :blobValue " +
+                $"WHERE {string.Join(" AND ", locator.WhereClauses)}",
+                connection);
+            command.Transaction = transaction;
+            command.BindByName = true;
+            command.Parameters.Add(
+                new OracleParameter("blobValue", OracleDbType.Blob)
+                {
+                    Size = bytes.Length,
+                    Value = bytes
+                });
+            command.Parameters.AddRange(CloneOracleParameters(locator.Parameters));
+
+            int affectedRows = command.ExecuteNonQuery();
+            if (affectedRows != 1)
+            {
+                throw new InvalidOperationException(
+                    $"Expected to update one row in {tableName}, but the database reported {affectedRows}.");
+            }
+        }
+
         private void BtnRollback_Click(object? sender, EventArgs e)
         {
             gridRows.CancelEdit();
             if (currentTable == null) return;
 
             currentTable.RejectChanges();
+            pendingBlobEdits.Clear();
             gridRows.Refresh();
             UpdateActionButtons();
         }
@@ -1359,7 +2923,7 @@ namespace Oraclover
                 return;
             }
 
-            if (currentTable?.GetChanges(DataRowState.Modified) != null)
+            if (HasStagedChanges())
             {
                 DialogResult result = MessageBox.Show(
                     "Refreshing will discard staged edits. Continue?",
@@ -1415,6 +2979,7 @@ namespace Oraclover
             }
             catch (Exception ex)
             {
+                AppErrorLog.Write(ex, $"Exporting table to CSV: {currentTableName}");
                 MessageBox.Show($"Unable to export CSV: {ex.Message}", "Export failed",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
@@ -1442,7 +3007,8 @@ namespace Oraclover
             DataGridViewColumn column = gridRows.Columns[e.ColumnIndex];
             string columnName = column.DataPropertyName;
             if (string.IsNullOrEmpty(columnName) ||
-                string.Equals(columnName, currentRowIdColumnName, StringComparison.Ordinal))
+                string.Equals(columnName, currentRowIdColumnName, StringComparison.Ordinal) ||
+                currentLargeObjectColumns.Contains(columnName))
             {
                 return;
             }
@@ -1489,6 +3055,7 @@ namespace Oraclover
             }
             catch (Exception ex)
             {
+                AppErrorLog.Write(ex, "Applying table filter or ordering expression");
                 MessageBox.Show($"Invalid filter or ordering expression: {ex.Message}", "Filter rows",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
@@ -1741,6 +3308,7 @@ namespace Oraclover
             foreach (DataColumn column in table.Columns)
             {
                 if (column.DataType != typeof(string) ||
+                    currentLargeObjectColumns.Contains(column.ColumnName) ||
                     string.Equals(column.ColumnName, currentRowIdColumnName, StringComparison.Ordinal))
                 {
                     continue;
@@ -1846,7 +3414,8 @@ namespace Oraclover
         private bool HasStagedChanges()
         {
             gridRows.EndEdit();
-            return currentTable?.GetChanges(DataRowState.Modified) != null;
+            return currentTable?.GetChanges(DataRowState.Modified) != null ||
+                pendingBlobEdits.Count > 0;
         }
 
         private bool ConfirmDiscardStagedChanges(string operation)
@@ -1861,7 +3430,8 @@ namespace Oraclover
                 return false;
             }
 
-            if (currentTable?.GetChanges(DataRowState.Modified) == null)
+            if (currentTable?.GetChanges(DataRowState.Modified) == null &&
+                pendingBlobEdits.Count == 0)
             {
                 return true;
             }
@@ -1880,7 +3450,8 @@ namespace Oraclover
             UpdateTableInfo();
             bool canCommit = currentTable != null &&
                 (currentPrimaryKeyColumns.Count > 0 || editingWithoutPrimaryKey) &&
-                currentTable.GetChanges(DataRowState.Modified) != null;
+                (currentTable.GetChanges(DataRowState.Modified) != null ||
+                    pendingBlobEdits.Count > 0);
             btnCommit.Enabled = canCommit;
             btnRollback.Enabled = canCommit;
         }
@@ -1932,7 +3503,9 @@ namespace Oraclover
                     : currentRowIdColumnName != null
                         ? " (read-only: no primary key; editing by ROWID is available)"
                         : " (read-only: no primary key or usable ROWID)";
-            bool changesPending = currentTable.GetChanges(DataRowState.Modified) != null;
+            bool changesPending =
+                currentTable.GetChanges(DataRowState.Modified) != null ||
+                pendingBlobEdits.Count > 0;
             lblTableInfo.Text =
                 $"{currentTableName} — {columnCount} columns, {rowCount}{editStatus}" +
                 (changesPending ? " | staged edits not committed" : "");
@@ -1982,11 +3555,24 @@ namespace Oraclover
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
                     TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
 
-            string rowCount = tableEntry.EstimatedRowCount.HasValue
-                ? $"Rows: ~{tableEntry.EstimatedRowCount.Value:N0}"
-                : "Rows: no statistics";
-            string details =
-                $"{rowCount}  |  Allocated data: {FormatStorageSize(tableEntry.AllocatedBytes)}";
+            string details;
+            if (!tableEntry.StatisticsLoaded)
+            {
+                details = "Rows: ...  |  Allocated data: ...";
+            }
+            else if (!tableEntry.AllocatedBytes.HasValue)
+            {
+                details = "Statistics unavailable";
+            }
+            else
+            {
+                string rowCount = tableEntry.EstimatedRowCount.HasValue
+                    ? $"Rows: ~{tableEntry.EstimatedRowCount.Value:N0}"
+                    : "Rows: no statistics";
+                details =
+                    $"{rowCount}  |  Allocated data: " +
+                    FormatStorageSize(tableEntry.AllocatedBytes.Value);
+            }
             using Font detailFont = new Font(
                 itemFont.FontFamily, Math.Max(7F, itemFont.Size - 1F), FontStyle.Regular);
             Rectangle detailsBounds = new Rectangle(

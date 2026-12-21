@@ -138,6 +138,7 @@ namespace Oraclover
             }
             catch (Exception ex)
             {
+                AppErrorLog.Write(ex, "Executing SQL worksheet statement");
                 statusLabel.Text = "SQL failed.";
                 MessageBox.Show($"Unable to run SQL: {ex.Message}", "SQL Worksheet",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -240,6 +241,7 @@ namespace Oraclover
             }
             catch (Exception ex)
             {
+                AppErrorLog.Write(ex, "Committing SQL worksheet transaction");
                 statusLabel.Text = "Commit failed; the final database state may be uncertain.";
                 MessageBox.Show(
                     $"Commit failed. The final database state may be uncertain: {ex.Message}",
@@ -272,6 +274,7 @@ namespace Oraclover
             }
             catch (Exception ex)
             {
+                AppErrorLog.Write(ex, "Rolling back SQL worksheet transaction");
                 statusLabel.Text = "Rollback failed.";
                 MessageBox.Show($"Rollback failed: {ex.Message}", "Rollback failed",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);

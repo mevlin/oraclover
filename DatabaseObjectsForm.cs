@@ -187,6 +187,7 @@ namespace Oraclover
             catch (Exception ex)
             {
                 if (IsDisposed || Disposing) return;
+                AppErrorLog.Write(ex, "Loading database objects");
                 statusLabel.Text = "Unable to load user objects.";
                 MessageBox.Show($"Unable to load user objects: {ex.Message}",
                     "Database Objects", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -240,6 +241,9 @@ namespace Oraclover
             catch (Exception ex)
             {
                 if (IsDisposed || Disposing || requestVersion != sourceRequestVersion) return;
+                AppErrorLog.Write(
+                    ex,
+                    $"Loading definition for database object: {objectType} {objectName}");
                 sourceView.Text = "";
                 statusLabel.Text = $"Unable to load definition for {objectName}.";
                 MessageBox.Show(

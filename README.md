@@ -15,7 +15,8 @@ Built with C# and Windows Forms on .NET 10, with Oracle Managed Data Access (ODP
 - Load up to the first 500 rows per table and show the total row count when more are available.
 - View table columns, constraints, triggers, indexes, and table details.
 - Filter visible text columns with incremental text search.
-- Right-click a data cell to open its full contents in a separate window.
+- Right-click a data cell to inspect its contents in a separate window.
+- BLOB and CLOB payloads stay unloaded in the grid. Right-clicking a BLOB loads its full contents and toggles between Base64 and text conversion; the shared encoding selector in the browser header defaults to the detected Oracle database character set when a .NET mapping is available, and also supports Auto-detect, UTF-8, UTF-16, and installed code pages. BLOBs do not intrinsically declare a character set, so Auto-detect or a manual override is available when their encoding differs from the database. Common binary formats and UTF-8/UTF-16 text are identified. BLOBs can also be saved to or imported from a file. When table editing is enabled, BLOB contents can be edited as text or Base64 in the contents window; edits and imported files are staged until committed.
 - Apply a custom Oracle `WHERE` condition and `ORDER BY` before the 500-row limit.
 - Sort by clicking a column header; the browser reloads the first 500 rows in that order.
 - Refresh the current table while optionally preserving filters.
@@ -30,6 +31,7 @@ Built with C# and Windows Forms on .NET 10, with Oracle Managed Data Access (ODP
 - Commit staged edits or roll them back.
 - Tables with primary keys support editing with primary-key-based updates.
 - Tables without primary keys can use an explicit ROWID-based editing mode.
+- In an editable table, right-click a BLOB and choose **Open cell contents...** to edit its text or Base64 contents, or import a file. Select **Stage changes**, then use **Commit** to write the BLOB; **Rollback** discards staged BLOB changes.
 - Before the application moves to another table or closes, it warns when staged edits have not been committed.
 
 > Editing and transaction actions directly affect the database. Always verify the selected table and the intended changes before committing.
@@ -67,7 +69,7 @@ For other object types, the window shows metadata only.
 The **Diagnostics** menu includes:
 
 - SQL Worksheet
-- Invalid Objects
+- Invalid Objects (view compilation errors or recompile invalid objects in the connected user's schema)
 - Blocking Sessions
 - Current User Sessions
 
@@ -159,6 +161,8 @@ To intentionally use TCP, uncheck the TCPS option before logging in. Oraclover w
 
 The browser's connection indicator shows whether the session uses **TCPS** or **TCP**, including while reconnecting. Use **Disconnect** to close the browser and return to the login screen. The browser checks connectivity every five seconds; when it detects a lost connection, it retries and refreshes the table list when the database is reachable again.
 
+Application errors and unhandled exceptions are logged to `Oraclover-errors.log` beside the executable. Open **Diagnostics > Open Error Log** to view it. The log rotates at 5 MB; the previous log is retained as `Oraclover-errors.log.old`. If the executable folder is not writable, the log is written under `%LOCALAPPDATA%\Oraclover`.
+
 ## Using the browser
 
 1. Select a table from the table list.
@@ -168,7 +172,7 @@ The browser's connection indicator shows whether the session uses **TCPS** or **
 5. Use **Export CSV** to save the currently displayed rows.
 6. Open **Columns**, **Constraints**, **Triggers**, **Indexes**, or **Details** to inspect table metadata.
 7. Click a data-column header to reload the first 500 matching rows in that column's sort order.
-8. Right-click a cell and choose **Open cell contents...** to view and copy its value in a separate window. Binary values are summarized in the grid and shown as hexadecimal in the viewer.
+8. Right-click a cell and choose **Open cell contents...** to view and copy its value in a separate window. Binary values are summarized in the grid and shown as hexadecimal in the viewer. For BLOBs in editable tables, edit the text or Base64 view or import a file, stage the changes in the viewer, then commit them from the table toolbar.
 
 If a table has a primary key, primary-key columns are bold and italic in the grid and are not editable. If a table has no primary key, editing is read-only by default. An optional ROWID mode enables editing when the Oracle row is identifiable by ROWID.
 

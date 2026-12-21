@@ -360,6 +360,7 @@ namespace Oraclover
             }
             catch (Exception ex)
             {
+                AppErrorLog.Write(ex, "Applying and saving theme profile");
                 MessageBox.Show(
                     $"Unable to apply and save the theme: {ex.Message}",
                     "Theme Editor",
@@ -391,6 +392,7 @@ namespace Oraclover
             }
             catch (Exception ex)
             {
+                AppErrorLog.Write(ex, "Saving theme profile");
                 MessageBox.Show(
                     $"Unable to save the theme profile: {ex.Message}",
                     "Theme Editor",
@@ -417,6 +419,7 @@ namespace Oraclover
             }
             catch (Exception ex)
             {
+                AppErrorLog.Write(ex, "Importing theme profile");
                 MessageBox.Show(
                     $"Unable to import the theme profile: {ex.Message}",
                     "Theme Editor",

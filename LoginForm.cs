@@ -100,6 +100,9 @@ namespace Oraclover
                 Exception? connectionError = await TestConnectionAsync(connectionString);
                 if (connectionError != null)
                 {
+                    AppErrorLog.Write(
+                        connectionError,
+                        $"Testing {(useTcps ? "TCPS" : "TCP")} login connection");
                     string message = useTcps
                         ? "Unable to connect using TCPS."
                         : "Unable to connect using TCP.";

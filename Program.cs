@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Oraclover;
 
 static class Program
@@ -8,9 +10,16 @@ static class Program
     [STAThread]
     static void Main()
     {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        AppErrorLog.InitializeExceptionHandlers();
+        AppErrorLog.StartNewRun();
         // To customize application configuration such as set high DPI settings or default font,
         // see https://aka.ms/applicationconfiguration.
         ApplicationConfiguration.Initialize();
+        AppErrorLog.WriteInformation(
+            $"Application started. Version: " +
+            $"{typeof(Program).Assembly.GetName().Version?.ToString() ?? "unknown"}; " +
+            $".NET: {Environment.Version}");
 
         ThemeProfile themeProfile;
         if (!ThemeManager.ThemeEditorEnabled)
@@ -25,6 +34,7 @@ static class Program
             }
             catch (Exception ex)
             {
+                AppErrorLog.Write(ex, "Loading saved theme profile");
                 MessageBox.Show(
                     $"Unable to load the saved theme profile. The default theme will be used.{Environment.NewLine}{ex.Message}",
                     "Theme profile",
