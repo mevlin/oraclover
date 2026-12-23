@@ -212,12 +212,24 @@ The worksheet does not execute multiple statements or Oracle SQL scripts.
 | `Program.cs` | Application entry point |
 | `MainForm.cs` | Persistent main window, database login, and browser-window management |
 | `LoginForm.cs` | Oracle connection input and validation |
-| `DatabaseBrowserForm.cs` | Table browser, editing, filtering, and CSV export |
+| `DatabaseBrowserForm.cs` | Browser state, initialization, connection checks, and window lifecycle |
+| `DatabaseBrowserForm.Designer.cs` | Browser controls and layout |
+| `DatabaseBrowserForm.TableList.cs` | Table list, statistics, and list rendering |
+| `DatabaseBrowserForm.Loading.cs` | Table data loading, cancellation, row counts, and grid binding |
+| `DatabaseBrowserForm.Metadata.cs` | Table metadata tabs and queries |
+| `DatabaseBrowserForm.Grid.cs` | Grid formatting, change indicators, and action status |
+| `DatabaseBrowserForm.Editing.cs` | Row editing, commit, and rollback |
+| `DatabaseBrowserForm.Filtering.cs` | Table refresh, filtering, sorting, and CSV export |
+| `DatabaseBrowserForm.CellContents.cs` | Cell-content viewing and row locators |
+| `DatabaseBrowserForm.BlobContents.cs` | BLOB loading, conversion, staging, and file saving |
+| `DatabaseBrowserForm.BlobViewer.cs` | BLOB content viewer and editor window |
+| `DatabaseBrowserForm.Diagnostics.cs` | Browser menus, diagnostics, and load timing reports |
 | `SqlWorksheetForm.cs` | SQL execution and transaction controls |
 | `DatabaseObjectsForm.cs` | Read-only database object and source browser |
 | `ThemeManager.cs` | Applies themes to application windows |
 | `ThemeProfile.cs` | Theme profile settings, validation, import, and persistence |
 | `ThemeEditorForm.cs` | Theme settings, live preview, and profile actions |
+| `AppErrorLog.cs` | Application error logging and log rotation |
 | `Oraclover.csproj` | Target framework, versioning, dependencies, and publish behavior |
 
 ## Dependencies
