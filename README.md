@@ -12,7 +12,7 @@ Built with C# and Windows Forms on .NET 10, with Oracle Managed Data Access (ODP
 - Show an estimated row count and allocated table/LOB data size beside each table name. Row counts come from Oracle statistics and may be stale or unavailable; indexes are not included in the size.
 - Display the connected username and database host/service in the browser title and header.
 - Search the table list and inspect table data.
-- Load up to the first 500 rows per table and show the total row count when more are available.
+- Load the first 500 rows by default and show the total row count when more are available; use **Load all rows** beside the count to load all matching rows after a warning.
 - View table columns, constraints, triggers, indexes, and table details.
 - Filter visible text columns with incremental text search.
 - Right-click a data cell to inspect its contents in a separate window.
@@ -182,11 +182,13 @@ Application errors and unhandled exceptions are logged to `Oraclover-errors.log`
 8. Right-click a cell and choose **Open cell contents...** to view and copy its value in a separate window. Binary values are summarized in the grid and shown as hexadecimal in the viewer. For BLOBs in editable tables, edit the text or Base64 view or import a file, stage the changes in the viewer, then commit them from the table toolbar.
 9. In an editable table, use **Add row** to stage a blank grid row and **Delete row** to stage removal of the selected row. Use **Commit** or **Rollback** to finish or discard the staged row operations.
 
-If a table has a primary key, primary-key columns are bold and italic in the grid and are not editable. If a table has no primary key, editing is read-only by default. An optional ROWID mode enables editing when the Oracle row is identifiable by ROWID.
+Primary-key and unique-constraint columns are bold in the grid. Primary-key columns are not editable. If a table has no primary key, editing is read-only by default. An optional ROWID mode enables editing when the Oracle row is identifiable by ROWID.
 
-The **WHERE / ORDER BY** field is applied by Oracle before the 500-row limit. Enter a condition alone, `ORDER BY TIME` to sort without filtering, or combine them as `STATUS = 'OPEN' ORDER BY TIME DESC`. Sort by multiple columns with commas and optional `ASC` or `DESC` directions. The table status row reports the exact total matching the database `WHERE` condition when more than 500 rows match. The separate text-search filter remains local to the loaded rows.
+The **WHERE / ORDER BY** field is applied by Oracle before the default 500-row limit. Enter a condition alone, `ORDER BY TIME` to sort without filtering, or combine them as `STATUS = 'OPEN' ORDER BY TIME DESC`. Sort by multiple columns with commas and optional `ASC` or `DESC` directions. The table status row reports the exact total matching the database `WHERE` condition when more than 500 rows match. Select **Load all rows** beside the status to fetch all rows matching the database condition and sort; the application warns that this may use substantial memory and slow or stall the view. The separate text-search filter remains local to the loaded rows.
 
-For responsiveness, the browser loads at most the first 500 rows returned by Oracle for each table. Database `WHERE` and `ORDER BY` conditions and column-header sorting determine which rows those are. Text search and CSV export apply to the loaded rows.
+For responsiveness, the browser loads the first 500 rows returned by Oracle by default. Use **Load all rows** only when needed, especially for large tables: all loaded rows are held in memory and very large results can exhaust it or stall the grid. Use **Cancel loading** on the Data tab, or close the browser window, to stop an in-progress fetch; partial results are discarded. Memory is reclaimed by .NET's garbage collector and may not immediately be returned to Windows. Database `WHERE` and `ORDER BY` conditions and column-header sorting determine which rows are loaded. Text search and CSV export apply to the loaded rows.
+
+Oraclover requests a background garbage collection every five seconds to reclaim unused managed memory. This cannot free rows that are still loaded, and Windows memory usage may not decrease immediately. Garbage collection can also briefly affect responsiveness.
 
 ## SQL worksheet behavior
 

@@ -13,6 +13,7 @@ namespace Oraclover
         private readonly Button openBrowserButton;
         private readonly Button connectButton;
         private readonly Button disconnectButton;
+        private readonly System.Threading.Timer memoryCleanupTimer;
         private string? connectionString;
         private bool usesTcps;
         private string? connectionIdentity;
@@ -102,7 +103,17 @@ namespace Oraclover
 
             ThemeManager.Apply(this, ThemeManager.CurrentProfile);
             UpdateConnectionStatus();
-            Disposed += (_, _) => headingFont.Dispose();
+            memoryCleanupTimer = new System.Threading.Timer(
+                static _ => GC.Collect(
+                    GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false),
+                null,
+                TimeSpan.FromSeconds(5),
+                TimeSpan.FromSeconds(5));
+            Disposed += (_, _) =>
+            {
+                memoryCleanupTimer.Dispose();
+                headingFont.Dispose();
+            };
         }
 
         private void ShowLoginWindow()

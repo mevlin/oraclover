@@ -19,7 +19,9 @@ namespace Oraclover
         private System.Windows.Forms.Button btnExportCsv = null!;
         private System.Windows.Forms.Panel tabHeaderFill = null!;
         private System.Windows.Forms.DataGridView gridRows = null!;
+        private System.Windows.Forms.Panel tableInfoPanel = null!;
         private System.Windows.Forms.Label lblTableInfo = null!;
+        private System.Windows.Forms.Button btnLoadAllRows = null!;
         private System.Windows.Forms.FlowLayoutPanel actionPanel = null!;
         private System.Windows.Forms.Button btnAddRow = null!;
         private System.Windows.Forms.Button btnDeleteRow = null!;
@@ -65,7 +67,9 @@ namespace Oraclover
             btnExportCsv = new System.Windows.Forms.Button();
             tabHeaderFill = new System.Windows.Forms.Panel();
             gridRows = new System.Windows.Forms.DataGridView();
+            tableInfoPanel = new System.Windows.Forms.Panel();
             lblTableInfo = new System.Windows.Forms.Label();
+            btnLoadAllRows = new System.Windows.Forms.Button();
             actionPanel = new System.Windows.Forms.FlowLayoutPanel();
             btnAddRow = new System.Windows.Forms.Button();
             btnDeleteRow = new System.Windows.Forms.Button();
@@ -234,9 +238,13 @@ namespace Oraclover
             gridRows.SelectionMode = System.Windows.Forms.DataGridViewSelectionMode.CellSelect;
             gridRows.TabIndex = 0;
 
+            tableInfoPanel.Dock = System.Windows.Forms.DockStyle.Top;
+            tableInfoPanel.Name = "tableInfoPanel";
+            tableInfoPanel.Size = new System.Drawing.Size(906, 32);
+
             tabData.Controls.Add(gridRows);
             tabData.Controls.Add(actionPanel);
-            tabData.Controls.Add(lblTableInfo);
+            tabData.Controls.Add(tableInfoPanel);
             tabData.Location = new System.Drawing.Point(4, 24);
             tabData.Name = "tabData";
             tabData.Padding = new System.Windows.Forms.Padding(3);
@@ -310,13 +318,25 @@ namespace Oraclover
             ConfigureMetadataGrid(gridIndexes, "gridIndexes");
             ConfigureMetadataGrid(gridTableDetails, "gridTableDetails");
 
-            lblTableInfo.Dock = System.Windows.Forms.DockStyle.Top;
+            tableInfoPanel.Controls.Add(btnLoadAllRows);
+            tableInfoPanel.Controls.Add(lblTableInfo);
+
+            lblTableInfo.Dock = System.Windows.Forms.DockStyle.Fill;
             lblTableInfo.Name = "lblTableInfo";
             lblTableInfo.Padding = new System.Windows.Forms.Padding(4, 0, 0, 0);
-            lblTableInfo.Size = new System.Drawing.Size(906, 28);
+            lblTableInfo.Size = new System.Drawing.Size(790, 32);
             lblTableInfo.TabIndex = 1;
             lblTableInfo.Text = "Select a table to view its columns and rows.";
             lblTableInfo.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
+
+            btnLoadAllRows.Dock = System.Windows.Forms.DockStyle.Right;
+            btnLoadAllRows.Enabled = false;
+            btnLoadAllRows.Name = "btnLoadAllRows";
+            btnLoadAllRows.Size = new System.Drawing.Size(116, 32);
+            btnLoadAllRows.TabIndex = 2;
+            btnLoadAllRows.Text = "Load all rows";
+            btnLoadAllRows.UseVisualStyleBackColor = true;
+            btnLoadAllRows.Visible = false;
 
             actionPanel.Controls.Add(btnRollback);
             actionPanel.Controls.Add(btnCommit);
