@@ -96,6 +96,53 @@ namespace Oraclover
             long ElapsedMilliseconds,
             string Details);
 
+        private sealed class ChangedRowsTracker : IDisposable
+        {
+            private readonly DataTable table;
+            private readonly Action changesChanged;
+            private readonly HashSet<DataRow> changedRows = new HashSet<DataRow>();
+
+            public ChangedRowsTracker(DataTable table, Action changesChanged)
+            {
+                this.table = table;
+                this.changesChanged = changesChanged;
+                table.RowChanged += OnRowChanged;
+                table.RowDeleted += OnRowChanged;
+                table.TableCleared += OnTableCleared;
+            }
+
+            public bool HasChanges => changedRows.Count != 0;
+
+            private void OnRowChanged(object? sender, DataRowChangeEventArgs e)
+            {
+                bool hadChanges = HasChanges;
+                if (e.Row.RowState is DataRowState.Unchanged or DataRowState.Detached)
+                {
+                    changedRows.Remove(e.Row);
+                }
+                else
+                {
+                    changedRows.Add(e.Row);
+                }
+                if (hadChanges != HasChanges) changesChanged();
+            }
+
+            private void OnTableCleared(object? sender, DataTableClearEventArgs e)
+            {
+                bool hadChanges = HasChanges;
+                changedRows.Clear();
+                if (hadChanges) changesChanged();
+            }
+
+            public void Dispose()
+            {
+                table.RowChanged -= OnRowChanged;
+                table.RowDeleted -= OnRowChanged;
+                table.TableCleared -= OnTableCleared;
+                changedRows.Clear();
+            }
+        }
+
         private readonly string connectionString;
         private readonly bool usesTcps;
         private readonly string connectionIdentity;
@@ -116,6 +163,7 @@ namespace Oraclover
         private readonly System.Windows.Forms.Timer reconnectTimer =
             new System.Windows.Forms.Timer();
         private DataTable? currentTable;
+        private ChangedRowsTracker? currentTableChanges;
         private string? currentTableName;
         private long? exactTableRowCount;
         private List<string> currentPrimaryKeyColumns = new List<string>();
@@ -150,6 +198,7 @@ namespace Oraclover
         private long gridPaintElapsedTicks;
         private bool waitingForGridPaint;
         private bool monospaceGridEnabled;
+        private bool actionButtonsUpdateQueued;
         private string? cellFormattingTableName;
         private long cellFormattingCount;
         private long cellFormattingElapsedTicks;
@@ -230,6 +279,7 @@ namespace Oraclover
             Disposed += (_, _) =>
             {
                 RequestTableLoadCancellation();
+                currentTableChanges?.Dispose();
                 ThemeManager.ProfileChanged -= ApplyThemeProfile;
                 monospaceGridFont?.Dispose();
             };
@@ -2705,7 +2755,10 @@ namespace Oraclover
             string whereFilter,
             List<SortTerm> sort)
         {
+            currentTableChanges?.Dispose();
             currentTable = table;
+            // The row reader accepts each loaded row before the tracker is attached.
+            currentTableChanges = new ChangedRowsTracker(table, QueueActionButtonsUpdate);
             appliedWhereFilter = whereFilter;
             appliedSort = new List<SortTerm>(sort);
             txtRowFilter.Text = textFilter;
@@ -4154,7 +4207,7 @@ namespace Oraclover
         private bool HasStagedChanges()
         {
             gridRows.EndEdit();
-            return HasTableChanges(currentTable) ||
+            return HasTableChanges() ||
                 pendingBlobEdits.Count > 0;
         }
 
@@ -4170,7 +4223,7 @@ namespace Oraclover
                 return false;
             }
 
-            if (!HasTableChanges(currentTable) &&
+            if (!HasTableChanges() &&
                 pendingBlobEdits.Count == 0)
             {
                 return true;
@@ -4192,12 +4245,25 @@ namespace Oraclover
                 (currentPrimaryKeyColumns.Count > 0 || editingWithoutPrimaryKey) &&
                 !gridRows.ReadOnly;
             bool canCommit = canEdit &&
-                (HasTableChanges(currentTable) || pendingBlobEdits.Count > 0);
+                (HasTableChanges() || pendingBlobEdits.Count > 0);
             btnAddRow.Enabled = canEdit;
             btnDeleteRow.Enabled = canEdit &&
                 gridRows.CurrentRow?.DataBoundItem is DataRowView;
             btnCommit.Enabled = canCommit;
             btnRollback.Enabled = canCommit;
+        }
+
+        private void QueueActionButtonsUpdate()
+        {
+            if (actionButtonsUpdateQueued || IsDisposed || Disposing || !IsHandleCreated) return;
+
+            actionButtonsUpdateQueued = true;
+            // DataView can notify the grid before the row-change event updates the tracker.
+            BeginInvoke((Action)(() =>
+            {
+                actionButtonsUpdateQueued = false;
+                if (!IsDisposed && !Disposing) UpdateActionButtons();
+            }));
         }
 
         private void UpdateTableInfo()
@@ -4250,7 +4316,7 @@ namespace Oraclover
                         ? " (read-only: no primary key; editing by ROWID is available)"
                         : " (read-only: no primary key or usable ROWID)";
             bool changesPending =
-                HasTableChanges(currentTable) ||
+                HasTableChanges() ||
                 pendingBlobEdits.Count > 0;
             lblTableInfo.Text =
                 $"{currentTableName} — {columnCount} columns, {rowCount}{editStatus}" +
@@ -4284,20 +4350,7 @@ namespace Oraclover
             }
         }
 
-        private static bool HasTableChanges(DataTable? table)
-        {
-            if (table == null) return false;
-
-            foreach (DataRow row in table.Rows)
-            {
-                if (row.RowState != DataRowState.Unchanged)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
+        private bool HasTableChanges() => currentTableChanges?.HasChanges == true;
 
         private void LstTables_DrawItem(object? sender, DrawItemEventArgs e)
         {
