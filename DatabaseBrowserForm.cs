@@ -87,10 +87,20 @@ namespace Oraclover
             long? AllocatedBytes,
             bool StatisticsLoaded);
         private sealed record TableStatistics(long? EstimatedRowCount, long AllocatedBytes);
+        private sealed record LoadTiming(
+            DateTimeOffset Timestamp,
+            string Area,
+            string Operation,
+            long ElapsedMilliseconds,
+            string Details);
 
         private readonly string connectionString;
         private readonly bool usesTcps;
         private readonly string connectionIdentity;
+        private readonly Action openBrowserWindow;
+        private readonly Action disconnectFromDatabase;
+        private Font standardGridFont = null!;
+        private Font? monospaceGridFont;
         private readonly List<TableListEntry> allTables = new List<TableListEntry>();
         private readonly List<PendingBlobEdit> pendingBlobEdits =
             new List<PendingBlobEdit>();
@@ -99,6 +109,8 @@ namespace Oraclover
             new List<DatabaseObjectsForm>();
         private readonly HashSet<string> loadedMetadata = new HashSet<string>();
         private readonly HashSet<string> loadingMetadata = new HashSet<string>();
+        private readonly object loadTimingsLock = new object();
+        private readonly List<LoadTiming> loadTimings = new List<LoadTiming>();
         private readonly System.Windows.Forms.Timer reconnectTimer =
             new System.Windows.Forms.Timer();
         private DataTable? currentTable;
@@ -127,13 +139,22 @@ namespace Oraclover
         private Label gridLoadingLabel = null!;
         private Label lblTextEncoding = null!;
         private ComboBox cmbTextEncoding = null!;
-
-        public bool ReturnToLogin { get; private set; }
+        private Color gridNullTextColor = SystemColors.GrayText;
+        private Color stagedCellBackColor = Color.FromArgb(255, 248, 205);
+        private long gridPaintTimingStarted;
+        private long gridPaintElapsedTicks;
+        private bool waitingForGridPaint;
+        private bool monospaceGridEnabled;
+        private string? cellFormattingTableName;
+        private long cellFormattingCount;
+        private long cellFormattingElapsedTicks;
 
         public DatabaseBrowserForm(
             string connectionString,
             bool usesTcps,
-            string connectionIdentity)
+            string connectionIdentity,
+            Action openBrowserWindow,
+            Action disconnectFromDatabase)
         {
             InitializeComponent();
             InitializeGridLoadingOverlay();
@@ -141,6 +162,8 @@ namespace Oraclover
             this.connectionString = connectionString;
             this.usesTcps = usesTcps;
             this.connectionIdentity = connectionIdentity;
+            this.openBrowserWindow = openBrowserWindow;
+            this.disconnectFromDatabase = disconnectFromDatabase;
             lstTables.DrawMode = DrawMode.OwnerDrawFixed;
             lstTables.DrawItem += LstTables_DrawItem;
             lblTableSummary.Text = $"Connected as {connectionIdentity}";
@@ -173,6 +196,8 @@ namespace Oraclover
             UpdateConnectionStatus(isConnected);
 
             lstTables.SelectedIndexChanged += LstTables_SelectedIndexChanged;
+            btnAddRow.Click += BtnAddRow_Click;
+            btnDeleteRow.Click += BtnDeleteRow_Click;
             btnCommit.Click += BtnCommit_Click;
             btnRollback.Click += BtnRollback_Click;
             btnEnableEditing.Click += BtnEnableEditing_Click;
@@ -182,9 +207,13 @@ namespace Oraclover
             txtRowFilter.TextChanged += TxtRowFilter_TextChanged;
             gridRows.CellValueChanged += GridRows_CellValueChanged;
             gridRows.CellFormatting += GridRows_CellFormatting;
+            gridRows.Paint += GridRows_Paint;
+            gridRows.SelectionChanged += (_, _) => UpdateActionButtons();
             gridRows.ColumnHeaderMouseClick += GridRows_ColumnHeaderMouseClick;
             tabTableView.SelectedIndexChanged += TabTableView_SelectedIndexChanged;
             tabTableView.DrawItem += TabTableView_DrawItem;
+            VisibleChanged += (_, _) => UpdateGridPaintTimingState();
+            Resize += (_, _) => UpdateGridPaintTimingState();
             FormClosing += DatabaseBrowserForm_FormClosing;
             FormClosed += (_, _) =>
             {
@@ -192,7 +221,11 @@ namespace Oraclover
                 reconnectTimer.Dispose();
             };
             ThemeManager.ProfileChanged += ApplyThemeProfile;
-            Disposed += (_, _) => ThemeManager.ProfileChanged -= ApplyThemeProfile;
+            Disposed += (_, _) =>
+            {
+                ThemeManager.ProfileChanged -= ApplyThemeProfile;
+                monospaceGridFont?.Dispose();
+            };
             reconnectTimer.Interval = 5000;
             reconnectTimer.Tick += ReconnectTimer_Tick;
             UpdateTabHeaderFill();
@@ -1531,6 +1564,13 @@ namespace Oraclover
         private void InitializeDiagnosticsMenu()
         {
             MenuStrip menuStrip = new MenuStrip();
+            ToolStripMenuItem viewMenu = new ToolStripMenuItem("View");
+            ToolStripMenuItem monospaceGridItem =
+                new ToolStripMenuItem("Monospace data grid")
+                {
+                    CheckOnClick = true,
+                    Checked = monospaceGridEnabled
+                };
             ToolStripMenuItem diagnosticsMenu = new ToolStripMenuItem("Diagnostics");
             ToolStripMenuItem sqlWorksheetItem = new ToolStripMenuItem("SQL Worksheet...");
             ToolStripMenuItem invalidObjectsMenu = new ToolStripMenuItem("Invalid Objects");
@@ -1540,6 +1580,8 @@ namespace Oraclover
                 new ToolStripMenuItem("Recompile invalid objects...");
             ToolStripMenuItem databaseLocksItem = new ToolStripMenuItem("Blocking Sessions");
             ToolStripMenuItem sessionsItem = new ToolStripMenuItem("Current User Sessions");
+            ToolStripMenuItem copyLoadTimingReportItem =
+                new ToolStripMenuItem("Copy Load Timing Report");
             ToolStripMenuItem openErrorLogItem = new ToolStripMenuItem("Open Error Log");
             ToolStripMenuItem objectsMenu = new ToolStripMenuItem("Objects");
             ToolStripMenuItem browseObjectsItem =
@@ -1557,6 +1599,9 @@ namespace Oraclover
                 Alignment = ToolStripItemAlignment.Right
             };
 
+            monospaceGridItem.CheckedChanged += (_, _) =>
+                SetGridMonospace(monospaceGridItem.Checked);
+            viewMenu.DropDownItems.Add(monospaceGridItem);
             sqlWorksheetItem.Click += (_, _) =>
             {
                 SqlWorksheetForm worksheet = new SqlWorksheetForm(connectionString)
@@ -1574,17 +1619,8 @@ namespace Oraclover
                     new ThemeEditorForm(ThemeManager.CurrentProfile);
                 editor.ShowDialog(this);
             };
-            disconnectButton.Click += (_, _) =>
-            {
-                ReturnToLogin = true;
-                Close();
-            };
-            newBrowserWindowItem.Click += (_, _) =>
-            {
-                DatabaseBrowserForm window = new DatabaseBrowserForm(
-                    connectionString, usesTcps, connectionIdentity);
-                window.Show(this);
-            };
+            disconnectButton.Click += (_, _) => disconnectFromDatabase();
+            newBrowserWindowItem.Click += (_, _) => openBrowserWindow();
             browseObjectsItem.Click += (_, _) =>
             {
                 DatabaseObjectsForm browser =
@@ -1620,6 +1656,7 @@ namespace Oraclover
                 "FROM V$SESSION " +
                 "WHERE USERNAME = SYS_CONTEXT('USERENV', 'SESSION_USER') " +
                 "ORDER BY LOGON_TIME DESC");
+            copyLoadTimingReportItem.Click += (_, _) => CopyLoadTimingReport();
             openErrorLogItem.Click += (_, _) =>
             {
                 try
@@ -1652,11 +1689,13 @@ namespace Oraclover
             diagnosticsMenu.DropDownItems.Add(databaseLocksItem);
             diagnosticsMenu.DropDownItems.Add(sessionsItem);
             diagnosticsMenu.DropDownItems.Add(new ToolStripSeparator());
+            diagnosticsMenu.DropDownItems.Add(copyLoadTimingReportItem);
             diagnosticsMenu.DropDownItems.Add(openErrorLogItem);
             objectsMenu.DropDownItems.Add(browseObjectsItem);
             windowMenu.DropDownItems.Add(newBrowserWindowItem);
             menuStrip.Items.Add(windowMenu);
             menuStrip.Items.Add(objectsMenu);
+            menuStrip.Items.Add(viewMenu);
             menuStrip.Items.Add(diagnosticsMenu);
             menuStrip.Items.Add(themeButton);
             menuStrip.Items.Add(disconnectButton);
@@ -1665,6 +1704,124 @@ namespace Oraclover
             MainMenuStrip = menuStrip;
             Controls.Add(menuStrip);
             Controls.SetChildIndex(menuStrip, 0);
+        }
+
+        private T MeasureLoad<T>(
+            string area,
+            string operation,
+            Func<T> action,
+            Func<T, string>? getDetails = null)
+        {
+            Stopwatch stopwatch = Stopwatch.StartNew();
+            string details = "";
+            try
+            {
+                T result = action();
+                details = getDetails?.Invoke(result) ?? "";
+                return result;
+            }
+            finally
+            {
+                stopwatch.Stop();
+                RecordLoadTiming(area, operation, stopwatch.Elapsed, details);
+            }
+        }
+
+        private void RecordLoadTiming(
+            string area,
+            string operation,
+            TimeSpan elapsed,
+            string details = "")
+        {
+            LoadTiming timing = new LoadTiming(
+                DateTimeOffset.Now,
+                area,
+                operation,
+                (long)elapsed.TotalMilliseconds,
+                details);
+            lock (loadTimingsLock)
+            {
+                loadTimings.Add(timing);
+                if (loadTimings.Count > 300)
+                {
+                    loadTimings.RemoveRange(0, loadTimings.Count - 300);
+                }
+            }
+        }
+
+        private void CopyLoadTimingReport()
+        {
+            List<LoadTiming> timings;
+            lock (loadTimingsLock)
+            {
+                timings = new List<LoadTiming>(loadTimings);
+            }
+            timings.Sort((left, right) =>
+                right.ElapsedMilliseconds.CompareTo(left.ElapsedMilliseconds));
+
+            StringBuilder report = new StringBuilder();
+            Version? appVersion = Assembly.GetExecutingAssembly().GetName().Version;
+            report.AppendLine("Oraclover load timing report");
+            report.AppendLine($"Captured: {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}");
+            report.AppendLine($"Application version: {appVersion?.ToString() ?? "unknown"}");
+            report.AppendLine($"Current table: {currentTableName ?? "(none)"}");
+            report.AppendLine(
+                "Timings are milliseconds; end-to-end table loads include UI binding.");
+            report.AppendLine("No connection strings, credentials, SQL text, or filters are included.");
+            report.AppendLine();
+
+            if (cellFormattingCount > 0)
+            {
+                double formatMilliseconds =
+                    cellFormattingElapsedTicks * 1000.0 / Stopwatch.Frequency;
+                report.AppendLine(
+                    $"Grid cell formatting since table load " +
+                    $"({cellFormattingTableName ?? "unknown"}): " +
+                    $"{cellFormattingCount:N0} calls, {formatMilliseconds:0.###} ms total.");
+                report.AppendLine();
+            }
+
+            if (timings.Count == 0)
+            {
+                report.AppendLine(
+                    "No load timings captured yet. Select a table and visit its metadata tabs first.");
+            }
+            else
+            {
+                report.AppendLine("Recorded operations (slowest first):");
+                foreach (LoadTiming timing in timings)
+                {
+                    report.Append($"{timing.ElapsedMilliseconds,7} ms  ");
+                    report.Append($"{timing.Area} / {timing.Operation}  ");
+                    report.Append($"{timing.Timestamp:HH:mm:ss}");
+                    if (timing.Details.Length > 0)
+                    {
+                        report.Append($"  [{timing.Details}]");
+                    }
+                    report.AppendLine();
+                }
+            }
+
+            try
+            {
+                Clipboard.SetText(report.ToString());
+                MessageBox.Show(
+                    this,
+                    "The load timing report was copied. Paste it into your reply so I can inspect it.",
+                    "Load timing report",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                AppErrorLog.Write(ex, "Copying the load timing report");
+                MessageBox.Show(
+                    this,
+                    $"Unable to copy the load timing report: {ex.Message}",
+                    "Load timing report",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
         }
 
         private async Task RecompileInvalidObjectsAsync(
@@ -1851,6 +2008,25 @@ namespace Oraclover
         private void ApplyThemeProfile()
         {
             ThemeManager.Apply(this, ThemeManager.CurrentProfile);
+            bool isDarkTheme = ThemeManager.ParseColor(
+                ThemeManager.CurrentProfile.Background).GetBrightness() < 0.5F;
+            gridNullTextColor = isDarkTheme
+                ? Color.FromArgb(130, 130, 130)
+                : SystemColors.GrayText;
+            stagedCellBackColor = isDarkTheme
+                ? Color.FromArgb(92, 82, 42)
+                : Color.FromArgb(255, 248, 205);
+            standardGridFont = gridRows.DefaultCellStyle.Font ?? gridRows.Font;
+            monospaceGridFont?.Dispose();
+            monospaceGridFont = new Font(
+                FontFamily.GenericMonospace,
+                standardGridFont.Size,
+                standardGridFont.Style);
+            if (monospaceGridEnabled)
+            {
+                SetGridMonospace(true);
+            }
+            gridRows.Invalidate();
             if (gridLoadingPanel != null)
             {
                 gridLoadingPanel.BackColor = ThemeManager.ParseColor(
@@ -1934,21 +2110,23 @@ namespace Oraclover
             try
             {
                 List<TableListEntry> tables = await Task.Run(() =>
-                {
-                    List<TableListEntry> loadedTables = new List<TableListEntry>();
-                    using OracleConnection connection = new OracleConnection(connectionString);
-                    connection.Open();
-                    using OracleCommand command = new OracleCommand(
-                        "SELECT TABLE_NAME FROM USER_TABLES ORDER BY TABLE_NAME",
-                        connection);
-                    using OracleDataReader reader = command.ExecuteReader();
-                    while (reader.Read())
+                    MeasureLoad("Tables", "Load table names", () =>
                     {
-                        loadedTables.Add(new TableListEntry(
-                            reader.GetString(0), null, null, false));
-                    }
-                    return loadedTables;
-                });
+                        List<TableListEntry> loadedTables = new List<TableListEntry>();
+                        using OracleConnection connection = new OracleConnection(connectionString);
+                        connection.Open();
+                        using OracleCommand command = new OracleCommand(
+                            "SELECT TABLE_NAME FROM USER_TABLES ORDER BY TABLE_NAME",
+                            connection);
+                        using OracleDataReader reader = command.ExecuteReader();
+                        while (reader.Read())
+                        {
+                            loadedTables.Add(new TableListEntry(
+                                reader.GetString(0), null, null, false));
+                        }
+                        return loadedTables;
+                    },
+                    result => $"{result.Count:N0} tables"));
 
                 if (IsDisposed || Disposing || requestVersion != tableListRequestVersion)
                 {
@@ -1957,6 +2135,7 @@ namespace Oraclover
 
                 allTables.Clear();
                 allTables.AddRange(tables);
+                Stopwatch listBindingTimer = Stopwatch.StartNew();
                 lstTables.BeginUpdate();
                 try
                 {
@@ -1970,6 +2149,12 @@ namespace Oraclover
                 {
                     lstTables.EndUpdate();
                 }
+                listBindingTimer.Stop();
+                RecordLoadTiming(
+                    "Tables",
+                    "Update table list",
+                    listBindingTimer.Elapsed,
+                    $"{tables.Count:N0} tables");
 
                 if (preserveSelection) RestoreTableSelection();
                 _ = LoadTableStatisticsAsync(requestVersion);
@@ -1992,50 +2177,60 @@ namespace Oraclover
             try
             {
                 Dictionary<string, TableStatistics> statistics = await Task.Run(() =>
-                {
-                    Dictionary<string, TableStatistics> loadedStatistics =
-                        new Dictionary<string, TableStatistics>(
-                            StringComparer.OrdinalIgnoreCase);
-                    using OracleConnection connection = new OracleConnection(connectionString);
-                    connection.Open();
-                    using OracleCommand command = new OracleCommand(
-                        "WITH table_segments AS (" +
-                        "SELECT SEGMENT_NAME AS TABLE_NAME, SUM(BYTES) AS ALLOCATED_BYTES " +
-                        "FROM USER_SEGMENTS WHERE SEGMENT_TYPE IN " +
-                        "('TABLE', 'TABLE PARTITION', 'TABLE SUBPARTITION') " +
-                        "GROUP BY SEGMENT_NAME), " +
-                        "lob_segments AS (" +
-                        "SELECT l.TABLE_NAME, SUM(s.BYTES) AS ALLOCATED_BYTES " +
-                        "FROM USER_LOBS l JOIN USER_SEGMENTS s " +
-                        "ON s.SEGMENT_NAME IN (l.SEGMENT_NAME, l.INDEX_NAME) " +
-                        "GROUP BY l.TABLE_NAME), " +
-                        "all_segments AS (" +
-                        "SELECT TABLE_NAME, ALLOCATED_BYTES FROM table_segments " +
-                        "UNION ALL SELECT TABLE_NAME, ALLOCATED_BYTES FROM lob_segments) " +
-                        "SELECT t.TABLE_NAME, t.NUM_ROWS, NVL(SUM(s.ALLOCATED_BYTES), 0) " +
-                        "FROM USER_TABLES t LEFT JOIN all_segments s " +
-                        "ON s.TABLE_NAME = t.TABLE_NAME " +
-                        "GROUP BY t.TABLE_NAME, t.NUM_ROWS ORDER BY t.TABLE_NAME",
-                        connection);
-                    using OracleDataReader reader = command.ExecuteReader();
-                    while (reader.Read())
+                    MeasureLoad("Tables", "Load row-count and size statistics", () =>
                     {
-                        string tableName = reader.GetString(0);
-                        long? estimatedRowCount = reader.IsDBNull(1)
-                            ? null
-                            : reader.GetInt64(1);
-                        loadedStatistics[tableName] = new TableStatistics(
-                            estimatedRowCount, reader.GetInt64(2));
-                    }
-                    return loadedStatistics;
-                });
+                        Dictionary<string, TableStatistics> loadedStatistics =
+                            new Dictionary<string, TableStatistics>(
+                                StringComparer.OrdinalIgnoreCase);
+                        using OracleConnection connection =
+                            new OracleConnection(connectionString);
+                        connection.Open();
+                        using OracleCommand command = new OracleCommand(
+                            "WITH table_segments AS (" +
+                            "SELECT SEGMENT_NAME AS TABLE_NAME, SUM(BYTES) AS ALLOCATED_BYTES " +
+                            "FROM USER_SEGMENTS WHERE SEGMENT_TYPE IN " +
+                            "('TABLE', 'TABLE PARTITION', 'TABLE SUBPARTITION') " +
+                            "GROUP BY SEGMENT_NAME), " +
+                            "lob_segments AS (" +
+                            "SELECT l.TABLE_NAME, SUM(s.BYTES) AS ALLOCATED_BYTES " +
+                            "FROM USER_LOBS l JOIN USER_SEGMENTS s " +
+                            "ON s.SEGMENT_NAME IN (l.SEGMENT_NAME, l.INDEX_NAME) " +
+                            "GROUP BY l.TABLE_NAME), " +
+                            "all_segments AS (" +
+                            "SELECT TABLE_NAME, ALLOCATED_BYTES FROM table_segments " +
+                            "UNION ALL SELECT TABLE_NAME, ALLOCATED_BYTES FROM lob_segments) " +
+                            "SELECT t.TABLE_NAME, t.NUM_ROWS, NVL(SUM(s.ALLOCATED_BYTES), 0) " +
+                            "FROM USER_TABLES t LEFT JOIN all_segments s " +
+                            "ON s.TABLE_NAME = t.TABLE_NAME " +
+                            "GROUP BY t.TABLE_NAME, t.NUM_ROWS ORDER BY t.TABLE_NAME",
+                            connection);
+                        using OracleDataReader reader = command.ExecuteReader();
+                        while (reader.Read())
+                        {
+                            string tableName = reader.GetString(0);
+                            long? estimatedRowCount = reader.IsDBNull(1)
+                                ? null
+                                : reader.GetInt64(1);
+                            loadedStatistics[tableName] = new TableStatistics(
+                                estimatedRowCount, reader.GetInt64(2));
+                        }
+                        return loadedStatistics;
+                    },
+                    result => $"{result.Count:N0} tables"));
 
                 if (IsDisposed || Disposing || requestVersion != tableListRequestVersion)
                 {
                     return;
                 }
 
+                Stopwatch updateTimer = Stopwatch.StartNew();
                 UpdateTableListStatistics(requestVersion, statistics, failed: false);
+                updateTimer.Stop();
+                RecordLoadTiming(
+                    "Tables",
+                    "Update row-count and size labels",
+                    updateTimer.Elapsed,
+                    $"{statistics.Count:N0} tables");
             }
             catch (Exception ex)
             {
@@ -2118,8 +2313,8 @@ namespace Oraclover
             if (HasStagedChanges())
             {
                 DialogResult result = MessageBox.Show(
-                    "Discard the staged edits and open another table?",
-                    "Discard staged edits",
+                    "Discard the staged changes and open another table?",
+                    "Discard staged changes",
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Warning,
                     MessageBoxDefaultButton.Button2);
@@ -2153,6 +2348,9 @@ namespace Oraclover
             bool toolbarWasEnabled = tableToolbar.Enabled;
             bool actionsWereEnabled = actionPanel.Enabled;
             bool gridWasEnabled = gridRows.Enabled;
+            waitingForGridPaint = false;
+            gridPaintTimingStarted = 0;
+            gridPaintElapsedTicks = 0;
             lstTables.Enabled = false;
             txtSearch.Enabled = false;
             tableToolbar.Enabled = false;
@@ -2162,6 +2360,7 @@ namespace Oraclover
             gridLoadingPanel.BringToFront();
             UseWaitCursor = true;
             lblTableInfo.Text = $"Loading {tableName}...";
+            Stopwatch endToEndTimer = Stopwatch.StartNew();
 
             try
             {
@@ -2177,12 +2376,23 @@ namespace Oraclover
 
                     using (OracleConnection connection = new OracleConnection(connectionString))
                     {
-                        connection.Open();
+                        MeasureLoad("Table data", $"Connect: {tableName}", () =>
+                        {
+                            connection.Open();
+                            return true;
+                        });
 
-                        (primaryKeyColumns, foreignKeyColumns) =
-                            LoadKeyColumns(connection, tableName);
-                        List<(string ColumnName, string DataType)> columns =
-                            LoadTableColumns(connection, tableName);
+                        (primaryKeyColumns, foreignKeyColumns) = MeasureLoad(
+                            "Table data",
+                            $"Load keys: {tableName}",
+                            () => LoadKeyColumns(connection, tableName),
+                            result => $"{result.PrimaryKeyColumns.Count} primary, " +
+                                $"{result.ForeignKeyColumns.Count} foreign keys");
+                        List<(string ColumnName, string DataType)> columns = MeasureLoad(
+                            "Table data",
+                            $"Load column definitions: {tableName}",
+                            () => LoadTableColumns(connection, tableName),
+                            result => $"{result.Count:N0} columns");
                         List<string> selectColumns = new List<string>(columns.Count + 1);
                         foreach ((string columnName, string dataType) in columns)
                         {
@@ -2240,7 +2450,16 @@ namespace Oraclover
                             table.BeginLoadData();
                             try
                             {
-                                adapter.Fill(table);
+                                MeasureLoad(
+                                    "Table data",
+                                    $"Fetch rows: {tableName}",
+                                    () =>
+                                    {
+                                        adapter.Fill(table);
+                                        return table.Rows.Count;
+                                    },
+                                    rowCount => $"{rowCount:N0} rows fetched, " +
+                                        $"{columns.Count:N0} columns");
                             }
                             finally
                             {
@@ -2280,6 +2499,12 @@ namespace Oraclover
                 currentBlobColumns = new HashSet<string>(
                     loaded.BlobColumns, StringComparer.OrdinalIgnoreCase);
                 currentRowIdColumnName = loaded.RowIdColumnName;
+                cellFormattingTableName = tableName;
+                cellFormattingCount = 0;
+                cellFormattingElapsedTicks = 0;
+                gridPaintTimingStarted = 0;
+                gridPaintElapsedTicks = 0;
+                waitingForGridPaint = true;
                 editingWithoutPrimaryKey = false;
                 pendingBlobEdits.Clear();
                 gridConstraints.DataSource = null;
@@ -2287,12 +2512,21 @@ namespace Oraclover
                 gridIndexes.DataSource = null;
                 gridTableDetails.DataSource = null;
                 gridColumns.DataSource = null;
+                Stopwatch bindingTimer = Stopwatch.StartNew();
                 BindLoadedTable(
                     loaded.Table,
                     previousTextFilter,
                     previousWhereText,
                     previousWhereFilter,
                     previousSort);
+                bindingTimer.Stop();
+                RecordLoadTiming(
+                    "Grid",
+                    $"Bind table: {tableName}",
+                    bindingTimer.Elapsed,
+                    $"{loaded.Table.Rows.Count:N0} rows, " +
+                        $"{loaded.Table.Columns.Count:N0} columns");
+                UpdateGridPaintTimingState();
                 _ = LoadSelectedMetadataAsync();
                 if (hasMoreRows)
                 {
@@ -2310,6 +2544,11 @@ namespace Oraclover
             }
             finally
             {
+                endToEndTimer.Stop();
+                RecordLoadTiming(
+                    "Table data",
+                    $"End-to-end load: {tableName}",
+                    endToEndTimer.Elapsed);
                 if (!IsDisposed && !Disposing)
                 {
                     lstTables.Enabled = tablesWereEnabled;
@@ -2318,6 +2557,7 @@ namespace Oraclover
                     actionPanel.Enabled = actionsWereEnabled;
                     gridRows.Enabled = gridWasEnabled;
                     gridLoadingPanel.Visible = false;
+                    UpdateGridPaintTimingState();
                     gridRows.Invalidate();
                     UseWaitCursor = false;
                 }
@@ -2354,7 +2594,14 @@ namespace Oraclover
                     gridRows.Columns[currentRowIdColumnName];
                 if (rowIdColumn != null) rowIdColumn.Visible = false;
             }
+            Stopwatch columnLayoutTimer = Stopwatch.StartNew();
             gridRows.AutoResizeColumns(DataGridViewAutoSizeColumnsMode.ColumnHeader);
+            columnLayoutTimer.Stop();
+            RecordLoadTiming(
+                "Grid",
+                $"Size columns: {currentTableName}",
+                columnLayoutTimer.Elapsed,
+                $"{gridRows.Columns.Count:N0} columns");
 
             bool canEdit = currentPrimaryKeyColumns.Count > 0;
             gridRows.ReadOnly = !canEdit && !editingWithoutPrimaryKey;
@@ -2470,6 +2717,7 @@ namespace Oraclover
 
         private void TabTableView_SelectedIndexChanged(object? sender, EventArgs e)
         {
+            UpdateGridPaintTimingState();
             _ = LoadSelectedMetadataAsync();
         }
 
@@ -2483,20 +2731,27 @@ namespace Oraclover
                 long totalRows = await Task.Run(() =>
                 {
                     using OracleConnection connection = new OracleConnection(connectionString);
-                    connection.Open();
+                    MeasureLoad("Row count", $"Connect: {tableName}", () =>
+                    {
+                        connection.Open();
+                        return true;
+                    });
                     string whereClause = whereFilter.Length == 0
                         ? ""
                         : $" WHERE {whereFilter}";
                     using OracleCommand command = new OracleCommand(
                         $"SELECT COUNT(*) FROM {QuoteIdentifier(tableName)}{whereClause}",
                         connection);
-                    using OracleDataReader reader = command.ExecuteReader();
-                    if (!reader.Read())
+                    return MeasureLoad("Row count", $"Count rows: {tableName}", () =>
                     {
-                        throw new InvalidOperationException(
-                            "The row-count query returned no result.");
-                    }
-                    return reader.GetInt64(0);
+                        using OracleDataReader reader = command.ExecuteReader();
+                        if (!reader.Read())
+                        {
+                            throw new InvalidOperationException(
+                                "The row-count query returned no result.");
+                        }
+                        return reader.GetInt64(0);
+                    }, count => $"{count:N0} matching rows");
                 });
 
                 if (!IsCurrentTableRequest(tableName, requestVersion)) return;
@@ -2541,6 +2796,7 @@ namespace Oraclover
 
             string tableName = currentTableName;
             string key = tabTableView.SelectedTab.Name;
+            string tabName = tabTableView.SelectedTab.Text;
             int requestVersion = metadataRequestVersion;
             if (loadedMetadata.Contains(key) || !loadingMetadata.Add(key)) return;
 
@@ -2549,8 +2805,18 @@ namespace Oraclover
                 DataTable results = await Task.Run(() =>
                 {
                     using OracleConnection connection = new OracleConnection(connectionString);
-                    connection.Open();
-                    return LoadMetadataTable(connection, tableName, metadata.Value.Query);
+                    MeasureLoad("Metadata", $"Connect for {tabName}: {tableName}", () =>
+                    {
+                        connection.Open();
+                        return true;
+                    });
+                    return MeasureLoad(
+                        "Metadata",
+                        $"Fetch {tabName}: {tableName}",
+                        () => LoadMetadataTable(
+                            connection, tableName, metadata.Value.Query),
+                        table => $"{table.Rows.Count:N0} rows, " +
+                            $"{table.Columns.Count:N0} columns");
                 });
 
                 if (IsDisposed || Disposing ||
@@ -2560,7 +2826,14 @@ namespace Oraclover
                     return;
                 }
 
+                Stopwatch bindingTimer = Stopwatch.StartNew();
                 metadata.Value.Grid.DataSource = results;
+                bindingTimer.Stop();
+                RecordLoadTiming(
+                    "Metadata grid",
+                    $"Bind {tabName}: {tableName}",
+                    bindingTimer.Elapsed,
+                    $"{results.Rows.Count:N0} rows, {results.Columns.Count:N0} columns");
                 loadedMetadata.Add(key);
             }
             catch (Exception ex)
@@ -2712,6 +2985,18 @@ namespace Oraclover
             }
         }
 
+        private void SetGridMonospace(bool enabled)
+        {
+            monospaceGridEnabled = enabled;
+            Font font = enabled ? monospaceGridFont! : standardGridFont;
+            gridRows.Font = font;
+            gridRows.DefaultCellStyle.Font = font;
+            gridRows.RowsDefaultCellStyle.Font = font;
+            gridRows.AlternatingRowsDefaultCellStyle.Font = font;
+            ApplyColumnStyles(currentPrimaryKeyColumns, currentForeignKeyColumns);
+            gridRows.Invalidate();
+        }
+
         private void BtnCommit_Click(object? sender, EventArgs e)
         {
             if (!gridRows.EndEdit())
@@ -2729,7 +3014,15 @@ namespace Oraclover
 
             DataRow[] changedRows = currentTable.Select(
                 null, null, DataViewRowState.ModifiedCurrent);
-            if (changedRows.Length == 0 && pendingBlobEdits.Count == 0) return;
+            DataRow[] addedRows = currentTable.Select(
+                null, null, DataViewRowState.Added);
+            DataRow[] deletedRows = currentTable.Select(
+                null, null, DataViewRowState.Deleted);
+            if (changedRows.Length == 0 && addedRows.Length == 0 &&
+                deletedRows.Length == 0 && pendingBlobEdits.Count == 0)
+            {
+                return;
+            }
 
             try
             {
@@ -2739,10 +3032,25 @@ namespace Oraclover
 
                 try
                 {
+                    foreach (DataRow row in deletedRows)
+                    {
+                        DeleteRow(
+                            connection,
+                            transaction,
+                            currentTableName,
+                            BuildRowLocator(currentTableName, row));
+                    }
+
                     foreach (DataRow row in changedRows)
                     {
                         UpdateRow(connection, transaction, currentTableName,
                             currentPrimaryKeyColumns, currentRowIdColumnName, row);
+                    }
+
+                    foreach (DataRow row in addedRows)
+                    {
+                        InsertRow(connection, transaction, currentTableName, row,
+                            currentRowIdColumnName);
                     }
 
                     foreach (PendingBlobEdit edit in pendingBlobEdits)
@@ -2758,6 +3066,7 @@ namespace Oraclover
 
                     transaction.Commit();
                     currentTable.AcceptChanges();
+                    RestorePrimaryKeyCellReadOnlyState();
                     pendingBlobEdits.Clear();
                     UpdateTableInfo();
                     UpdateActionButtons();
@@ -2871,6 +3180,78 @@ namespace Oraclover
             }
         }
 
+        private static void InsertRow(
+            OracleConnection connection,
+            OracleTransaction transaction,
+            string tableName,
+            DataRow row,
+            string? rowIdColumnName)
+        {
+            List<string> columns = new List<string>();
+            List<string> placeholders = new List<string>();
+            List<OracleParameter> parameters = new List<OracleParameter>();
+
+            foreach (DataColumn column in row.Table.Columns)
+            {
+                if (string.Equals(column.ColumnName, rowIdColumnName,
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                object value = row[column, DataRowVersion.Current];
+                if (value == DBNull.Value) continue;
+
+                string parameterName = $"value{parameters.Count}";
+                columns.Add(QuoteIdentifier(column.ColumnName));
+                placeholders.Add($":{parameterName}");
+                parameters.Add(new OracleParameter(parameterName, value));
+            }
+
+            if (columns.Count == 0)
+            {
+                throw new InvalidOperationException(
+                    $"Enter a value in at least one column before inserting into {tableName}.");
+            }
+
+            using OracleCommand command = new OracleCommand(
+                $"INSERT INTO {QuoteIdentifier(tableName)} " +
+                $"({string.Join(", ", columns)}) VALUES " +
+                $"({string.Join(", ", placeholders)})",
+                connection);
+            command.Transaction = transaction;
+            command.BindByName = true;
+            command.Parameters.AddRange(parameters.ToArray());
+
+            if (command.ExecuteNonQuery() != 1)
+            {
+                throw new InvalidOperationException(
+                    $"Expected to insert one row into {tableName}.");
+            }
+        }
+
+        private static void DeleteRow(
+            OracleConnection connection,
+            OracleTransaction transaction,
+            string tableName,
+            RowLocator locator)
+        {
+            using OracleCommand command = new OracleCommand(
+                $"DELETE FROM {QuoteIdentifier(tableName)} " +
+                $"WHERE {string.Join(" AND ", locator.WhereClauses)}",
+                connection);
+            command.Transaction = transaction;
+            command.BindByName = true;
+            command.Parameters.AddRange(CloneOracleParameters(locator.Parameters));
+
+            int affectedRows = command.ExecuteNonQuery();
+            if (affectedRows != 1)
+            {
+                throw new InvalidOperationException(
+                    $"Expected to delete one row from {tableName}, but the database reported {affectedRows}.");
+            }
+        }
+
         private static void UpdateBlob(
             OracleConnection connection,
             OracleTransaction transaction,
@@ -2913,6 +3294,23 @@ namespace Oraclover
             UpdateActionButtons();
         }
 
+        private void RestorePrimaryKeyCellReadOnlyState()
+        {
+            foreach (DataGridViewRow gridRow in gridRows.Rows)
+            {
+                if (gridRow.IsNewRow) continue;
+
+                foreach (string primaryKeyColumn in currentPrimaryKeyColumns)
+                {
+                    DataGridViewColumn? column = gridRows.Columns[primaryKeyColumn];
+                    if (column != null)
+                    {
+                        gridRow.Cells[column.Index].ReadOnly = true;
+                    }
+                }
+            }
+        }
+
         private async void BtnRefreshTable_Click(object? sender, EventArgs e)
         {
             if (currentTableName == null) return;
@@ -2926,8 +3324,8 @@ namespace Oraclover
             if (HasStagedChanges())
             {
                 DialogResult result = MessageBox.Show(
-                    "Refreshing will discard staged edits. Continue?",
-                    "Discard staged edits",
+                    "Refreshing will discard staged changes. Continue?",
+                    "Discard staged changes",
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Warning,
                     MessageBoxDefaultButton.Button2);
@@ -3376,6 +3774,119 @@ namespace Oraclover
             UpdateActionButtons();
         }
 
+        private void BtnAddRow_Click(object? sender, EventArgs e)
+        {
+            if (currentTable == null ||
+                (currentPrimaryKeyColumns.Count == 0 && !editingWithoutPrimaryKey))
+            {
+                return;
+            }
+
+            if (!gridRows.EndEdit())
+            {
+                MessageBox.Show(
+                    "Correct the invalid cell value before adding a row.",
+                    "Cannot add row",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (txtRowFilter.Text.Length > 0)
+            {
+                txtRowFilter.Clear();
+            }
+
+            DataRow newRow = currentTable.NewRow();
+            currentTable.Rows.Add(newRow);
+            DataGridViewRow? gridRow = null;
+            foreach (DataGridViewRow candidate in gridRows.Rows)
+            {
+                if (candidate.DataBoundItem is DataRowView rowView &&
+                    ReferenceEquals(rowView.Row, newRow))
+                {
+                    gridRow = candidate;
+                    break;
+                }
+            }
+
+            if (gridRow != null)
+            {
+                DataGridViewCell? firstEditableCell = null;
+                foreach (DataGridViewCell cell in gridRow.Cells)
+                {
+                    DataGridViewColumn column = gridRows.Columns[cell.ColumnIndex];
+                    if (currentPrimaryKeyColumns.Exists(key =>
+                        string.Equals(
+                            key,
+                            column.DataPropertyName,
+                            StringComparison.OrdinalIgnoreCase)))
+                    {
+                        cell.ReadOnly = false;
+                    }
+
+                    if (firstEditableCell == null && !cell.ReadOnly && cell.Visible)
+                    {
+                        firstEditableCell = cell;
+                    }
+                }
+
+                if (firstEditableCell != null)
+                {
+                    gridRows.CurrentCell = firstEditableCell;
+                    gridRows.BeginEdit(true);
+                }
+            }
+
+            UpdateActionButtons();
+        }
+
+        private void BtnDeleteRow_Click(object? sender, EventArgs e)
+        {
+            if (currentTable == null ||
+                (currentPrimaryKeyColumns.Count == 0 && !editingWithoutPrimaryKey) ||
+                gridRows.CurrentRow?.DataBoundItem is not DataRowView rowView)
+            {
+                return;
+            }
+
+            if (!gridRows.EndEdit())
+            {
+                MessageBox.Show(
+                    "Correct the invalid cell value before deleting a row.",
+                    "Cannot delete row",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
+            string prompt = rowView.Row.RowState == DataRowState.Added
+                ? "Discard this staged new row?"
+                : "Stage deletion of the selected database row?";
+            if (MessageBox.Show(
+                this,
+                prompt,
+                "Delete row",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            {
+                return;
+            }
+
+            if (rowView.Row.RowState == DataRowState.Added)
+            {
+                currentTable.Rows.Remove(rowView.Row);
+            }
+            else
+            {
+                pendingBlobEdits.RemoveAll(edit => ReferenceEquals(edit.Row, rowView.Row));
+                rowView.Row.Delete();
+            }
+
+            UpdateActionButtons();
+        }
+
         private void GridRows_CellValueChanged(object? sender, DataGridViewCellEventArgs e)
         {
             UpdateActionButtons();
@@ -3383,38 +3894,108 @@ namespace Oraclover
 
         private void GridRows_CellFormatting(object? sender, DataGridViewCellFormattingEventArgs e)
         {
-            if (e.Value is byte[] bytes)
+            long started = Stopwatch.GetTimestamp();
+            try
             {
-                e.Value = $"Binary data ({bytes.Length:N0} bytes) - right-click to view";
-                e.FormattingApplied = true;
-                return;
+                if (e.CellStyle != null &&
+                    IsStagedCell(e.RowIndex, e.ColumnIndex))
+                {
+                    e.CellStyle.BackColor = stagedCellBackColor;
+                }
+
+                if (e.Value is byte[] bytes)
+                {
+                    e.Value = $"Binary data ({bytes.Length:N0} bytes) - right-click to view";
+                    e.FormattingApplied = true;
+                    return;
+                }
+                if (e.Value is OracleBlob)
+                {
+                    e.Value = "BLOB - right-click to view";
+                    e.FormattingApplied = true;
+                    return;
+                }
+                if (e.Value is OracleClob)
+                {
+                    e.Value = "CLOB - right-click to view";
+                    e.FormattingApplied = true;
+                    return;
+                }
+
+                if ((e.Value == null || e.Value == DBNull.Value) && e.CellStyle != null)
+                {
+                    e.CellStyle.ForeColor = gridNullTextColor;
+                }
             }
-            if (e.Value is OracleBlob)
+            finally
             {
-                e.Value = "BLOB - right-click to view";
-                e.FormattingApplied = true;
-                return;
+                cellFormattingCount++;
+                cellFormattingElapsedTicks += Stopwatch.GetTimestamp() - started;
             }
-            if (e.Value is OracleClob)
+        }
+
+        private bool IsStagedCell(int rowIndex, int columnIndex)
+        {
+            if (rowIndex < 0 || rowIndex >= gridRows.Rows.Count ||
+                columnIndex < 0 || columnIndex >= gridRows.Columns.Count ||
+                gridRows.Rows[rowIndex].DataBoundItem is not DataRowView rowView ||
+                rowView.Row.RowState != DataRowState.Modified)
             {
-                e.Value = "CLOB - right-click to view";
-                e.FormattingApplied = true;
-                return;
+                return false;
             }
 
-            if ((e.Value == null || e.Value == DBNull.Value) && e.CellStyle != null)
+            string columnName = gridRows.Columns[columnIndex].DataPropertyName;
+            DataColumn? column = rowView.Row.Table.Columns[columnName];
+            return column != null &&
+                !Equals(
+                    rowView.Row[column, DataRowVersion.Original],
+                    rowView.Row[column, DataRowVersion.Current]);
+        }
+
+        private void GridRows_Paint(object? sender, PaintEventArgs e)
+        {
+            if (!waitingForGridPaint) return;
+
+            UpdateGridPaintTimingState();
+            if (gridPaintTimingStarted == 0) return;
+
+            gridPaintElapsedTicks += Stopwatch.GetTimestamp() - gridPaintTimingStarted;
+            gridPaintTimingStarted = 0;
+            waitingForGridPaint = false;
+            TimeSpan elapsed = TimeSpan.FromSeconds(
+                gridPaintElapsedTicks / (double)Stopwatch.Frequency);
+            RecordLoadTiming(
+                "Grid",
+                $"Visible time to first paint: {currentTableName}",
+                elapsed,
+                $"{gridRows.Rows.Count:N0} grid rows");
+        }
+
+        private void UpdateGridPaintTimingState()
+        {
+            if (!waitingForGridPaint) return;
+
+            bool shouldMeasure = !IsDisposed && !Disposing &&
+                Visible && WindowState != FormWindowState.Minimized &&
+                tabTableView.SelectedTab == tabData &&
+                gridRows.Visible && gridRows.Enabled &&
+                !gridLoadingPanel.Visible;
+            long now = Stopwatch.GetTimestamp();
+            if (shouldMeasure && gridPaintTimingStarted == 0)
             {
-                e.CellStyle.ForeColor = ThemeManager.ParseColor(
-                    ThemeManager.CurrentProfile.Background).GetBrightness() < 0.5F
-                    ? Color.FromArgb(130, 130, 130)
-                    : SystemColors.GrayText;
+                gridPaintTimingStarted = now;
+            }
+            else if (!shouldMeasure && gridPaintTimingStarted != 0)
+            {
+                gridPaintElapsedTicks += now - gridPaintTimingStarted;
+                gridPaintTimingStarted = 0;
             }
         }
 
         private bool HasStagedChanges()
         {
             gridRows.EndEdit();
-            return currentTable?.GetChanges(DataRowState.Modified) != null ||
+            return HasTableChanges(currentTable) ||
                 pendingBlobEdits.Count > 0;
         }
 
@@ -3430,7 +4011,7 @@ namespace Oraclover
                 return false;
             }
 
-            if (currentTable?.GetChanges(DataRowState.Modified) == null &&
+            if (!HasTableChanges(currentTable) &&
                 pendingBlobEdits.Count == 0)
             {
                 return true;
@@ -3438,8 +4019,8 @@ namespace Oraclover
 
             return MessageBox.Show(
                 this,
-                $"{operation} will discard staged edits. Continue?",
-                "Discard staged edits",
+                $"{operation} will discard staged changes. Continue?",
+                "Discard staged changes",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2) == DialogResult.Yes;
@@ -3448,10 +4029,14 @@ namespace Oraclover
         private void UpdateActionButtons()
         {
             UpdateTableInfo();
-            bool canCommit = currentTable != null &&
+            bool canEdit = currentTable != null &&
                 (currentPrimaryKeyColumns.Count > 0 || editingWithoutPrimaryKey) &&
-                (currentTable.GetChanges(DataRowState.Modified) != null ||
-                    pendingBlobEdits.Count > 0);
+                !gridRows.ReadOnly;
+            bool canCommit = canEdit &&
+                (HasTableChanges(currentTable) || pendingBlobEdits.Count > 0);
+            btnAddRow.Enabled = canEdit;
+            btnDeleteRow.Enabled = canEdit &&
+                gridRows.CurrentRow?.DataBoundItem is DataRowView;
             btnCommit.Enabled = canCommit;
             btnRollback.Enabled = canCommit;
         }
@@ -3504,13 +4089,13 @@ namespace Oraclover
                         ? " (read-only: no primary key; editing by ROWID is available)"
                         : " (read-only: no primary key or usable ROWID)";
             bool changesPending =
-                currentTable.GetChanges(DataRowState.Modified) != null ||
+                HasTableChanges(currentTable) ||
                 pendingBlobEdits.Count > 0;
             lblTableInfo.Text =
                 $"{currentTableName} — {columnCount} columns, {rowCount}{editStatus}" +
-                (changesPending ? " | staged edits not committed" : "");
+                (changesPending ? " | staged changes not committed" : "");
             lblTableSummary.Text = $"Connected as {connectionIdentity}" +
-                (changesPending ? " | staged edits not committed" : "");
+                (changesPending ? " | staged changes not committed" : "");
             btnRefreshTable.Enabled = true;
             btnExportCsv.Enabled = true;
             btnApplyWhere.Enabled = true;
@@ -3530,6 +4115,21 @@ namespace Oraclover
                     return;
                 }
             }
+        }
+
+        private static bool HasTableChanges(DataTable? table)
+        {
+            if (table == null) return false;
+
+            foreach (DataRow row in table.Rows)
+            {
+                if (row.RowState != DataRowState.Unchanged)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private void LstTables_DrawItem(object? sender, DrawItemEventArgs e)
@@ -3615,14 +4215,13 @@ namespace Oraclover
             if (!HasStagedChanges()) return;
 
             DialogResult result = MessageBox.Show(
-                "There are edits that have not been committed. Discard them and close?",
-                "Uncommitted edits",
+                "There are changes that have not been committed. Discard them and close?",
+                "Uncommitted changes",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2);
             if (result != DialogResult.Yes)
             {
-                ReturnToLogin = false;
                 e.Cancel = true;
             }
         }

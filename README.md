@@ -22,17 +22,20 @@ Built with C# and Windows Forms on .NET 10, with Oracle Managed Data Access (ODP
 - Refresh the current table while optionally preserving filters.
 - Export the visible data to CSV.
 - Open more than one browser window for the same connection.
-- Disconnect and return to the login screen.
+- Use the persistent **Oraclover Main Window** to open browser windows, disconnect all browser windows and log in to another database, or close the application. Closing the main window asks for confirmation.
 - Check the database connection every five seconds and retry when connectivity is lost.
 
 ### Data editing
 
 - Stage cell edits directly in the data grid.
-- Commit staged edits or roll them back.
+- Changed cells are marked with a faint yellow background until committed or rolled back.
+- Use **Add row** and **Delete row** below the grid to stage inserts and deletions; deleting a selected row requires confirmation and is not bound to a keyboard shortcut.
+- Commit staged inserts, edits, and deletions together, or roll them all back.
+- For inserted rows, leave columns blank to let Oracle supply their defaults; enter values before committing if every column is blank.
 - Tables with primary keys support editing with primary-key-based updates.
 - Tables without primary keys can use an explicit ROWID-based editing mode.
 - In an editable table, right-click a BLOB and choose **Open cell contents...** to edit its text or Base64 contents, or import a file. Select **Stage changes**, then use **Commit** to write the BLOB; **Rollback** discards staged BLOB changes.
-- Before the application moves to another table or closes, it warns when staged edits have not been committed.
+- Before the application moves to another table or closes, it warns when staged changes have not been committed.
 
 > Editing and transaction actions directly affect the database. Always verify the selected table and the intended changes before committing.
 
@@ -69,14 +72,18 @@ For other object types, the window shows metadata only.
 The **Diagnostics** menu includes:
 
 - SQL Worksheet
+- Copy Load Timing Report (copies recent table, row-fetch, metadata-tab, grid-binding, column-sizing, visible time to first paint, and cell-formatting timings to the clipboard)
 - Invalid Objects (view compilation errors or recompile invalid objects in the connected user's schema)
 - Blocking Sessions
 - Current User Sessions
+
+To collect load timings, select the slow table and visit the **Columns**, **Constraints**, **Triggers**, **Indexes**, and **Details** tabs that are slow; metadata tabs load the first time they are opened for a table. Then select **Diagnostics > Copy Load Timing Report** and paste the report into your support message. The report shows the slowest recent operations first, with elapsed milliseconds and row/column counts where available. It includes table names to identify the affected object, but does not include credentials, connection strings, SQL text, or filters.
 
 ### Appearance and windows
 
 - The beta uses the default light theme. Theme editing and theme-profile import/export are temporarily disabled.
 - The theme editor and profile support remain in the source code and can be re-enabled later.
+- Toggle **View > Monospace data grid** to use a fixed-width font for all table data cells, including character and date columns; the setting stays active while switching tables in that browser window.
 - Open a separate browser window.
 - Open and manage multiple SQL worksheets and object browsers.
 
@@ -104,7 +111,7 @@ Oracle Database 12c Release 1 (12.1.0.2) or later is the recommended minimum dat
 4. Keep **Require encrypted TCPS and server verification** enabled unless your Oracle listener and wallet/TLS setup have been configured for TCPS.
 5. Select **Login**.
 
-The login window validates and tests the connection before opening the database browser. A failed TCPS attempt does not automatically retry over TCP; to use a listener configured for unencrypted TCP, explicitly uncheck the TCPS option and acknowledge the warning. If the required .NET 10 Desktop Runtime is missing, the Windows app host displays its runtime installation guidance before the application starts. Install the x64 Desktop Runtime from the [official .NET 10 download page](https://dotnet.microsoft.com/download/dotnet/10.0).
+The persistent main window remains available alongside the login window and database browser windows. The login window validates and tests the connection, then opens the first database browser. Use the main window to open more browser windows, disconnect and log in again, or close Oraclover; closing the main window requires confirmation. Selecting the main window or a browser window brings it to the front of the other Oraclover windows without pinning it above unrelated applications. A failed TCPS attempt does not automatically retry over TCP; to use a listener configured for unencrypted TCP, explicitly uncheck the TCPS option and acknowledge the warning. If the required .NET 10 Desktop Runtime is missing, the Windows app host displays its runtime installation guidance before the application starts. Install the x64 Desktop Runtime from the [official .NET 10 download page](https://dotnet.microsoft.com/download/dotnet/10.0).
 
 ### Build and run from source
 
@@ -159,7 +166,7 @@ TCPS is enabled by default in the login window. When TCPS is selected, the appli
 
 To intentionally use TCP, uncheck the TCPS option before logging in. Oraclover warns that credentials and database traffic may be sent unencrypted. Only use this for a database listener that intentionally uses non-TLS connections on a trusted network.
 
-The browser's connection indicator shows whether the session uses **TCPS** or **TCP**, including while reconnecting. Use **Disconnect** to close the browser and return to the login screen. The browser checks connectivity every five seconds; when it detects a lost connection, it retries and refreshes the table list when the database is reachable again.
+The browser's connection indicator shows whether the session uses **TCPS** or **TCP**, including while reconnecting. Use **Disconnect** in the main window or a browser window to close the browser windows and return to login; the main window stays open. The browser checks connectivity every five seconds; when it detects a lost connection, it retries and refreshes the table list when the database is reachable again.
 
 Application errors and unhandled exceptions are logged to `Oraclover-errors.log` beside the executable. Open **Diagnostics > Open Error Log** to view it. The log rotates at 5 MB; the previous log is retained as `Oraclover-errors.log.old`. If the executable folder is not writable, the log is written under `%LOCALAPPDATA%\Oraclover`.
 
@@ -173,6 +180,7 @@ Application errors and unhandled exceptions are logged to `Oraclover-errors.log`
 6. Open **Columns**, **Constraints**, **Triggers**, **Indexes**, or **Details** to inspect table metadata.
 7. Click a data-column header to reload the first 500 matching rows in that column's sort order.
 8. Right-click a cell and choose **Open cell contents...** to view and copy its value in a separate window. Binary values are summarized in the grid and shown as hexadecimal in the viewer. For BLOBs in editable tables, edit the text or Base64 view or import a file, stage the changes in the viewer, then commit them from the table toolbar.
+9. In an editable table, use **Add row** to stage a blank grid row and **Delete row** to stage removal of the selected row. Use **Commit** or **Rollback** to finish or discard the staged row operations.
 
 If a table has a primary key, primary-key columns are bold and italic in the grid and are not editable. If a table has no primary key, editing is read-only by default. An optional ROWID mode enables editing when the Oracle row is identifiable by ROWID.
 
@@ -199,7 +207,8 @@ The worksheet does not execute multiple statements or Oracle SQL scripts.
 
 | File | Purpose |
 |---|---|
-| `Program.cs` | Application entry point and login flow |
+| `Program.cs` | Application entry point |
+| `MainForm.cs` | Persistent main window, database login, and browser-window management |
 | `LoginForm.cs` | Oracle connection input and validation |
 | `DatabaseBrowserForm.cs` | Table browser, editing, filtering, and CSV export |
 | `SqlWorksheetForm.cs` | SQL execution and transaction controls |

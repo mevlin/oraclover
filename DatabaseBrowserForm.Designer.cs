@@ -21,6 +21,8 @@ namespace Oraclover
         private System.Windows.Forms.DataGridView gridRows = null!;
         private System.Windows.Forms.Label lblTableInfo = null!;
         private System.Windows.Forms.FlowLayoutPanel actionPanel = null!;
+        private System.Windows.Forms.Button btnAddRow = null!;
+        private System.Windows.Forms.Button btnDeleteRow = null!;
         private System.Windows.Forms.Button btnCommit = null!;
         private System.Windows.Forms.Button btnRollback = null!;
         private System.Windows.Forms.Button btnEnableEditing = null!;
@@ -65,6 +67,8 @@ namespace Oraclover
             gridRows = new System.Windows.Forms.DataGridView();
             lblTableInfo = new System.Windows.Forms.Label();
             actionPanel = new System.Windows.Forms.FlowLayoutPanel();
+            btnAddRow = new System.Windows.Forms.Button();
+            btnDeleteRow = new System.Windows.Forms.Button();
             btnCommit = new System.Windows.Forms.Button();
             btnRollback = new System.Windows.Forms.Button();
             btnEnableEditing = new System.Windows.Forms.Button();
@@ -316,6 +320,8 @@ namespace Oraclover
 
             actionPanel.Controls.Add(btnRollback);
             actionPanel.Controls.Add(btnCommit);
+            actionPanel.Controls.Add(btnDeleteRow);
+            actionPanel.Controls.Add(btnAddRow);
             actionPanel.Controls.Add(btnEnableEditing);
             actionPanel.Dock = System.Windows.Forms.DockStyle.Bottom;
             actionPanel.FlowDirection = System.Windows.Forms.FlowDirection.RightToLeft;
@@ -324,6 +330,20 @@ namespace Oraclover
             actionPanel.Size = new System.Drawing.Size(906, 44);
             actionPanel.TabIndex = 2;
             actionPanel.WrapContents = false;
+
+            btnAddRow.Enabled = false;
+            btnAddRow.Name = "btnAddRow";
+            btnAddRow.Size = new System.Drawing.Size(100, 30);
+            btnAddRow.TabIndex = 3;
+            btnAddRow.Text = "Add row";
+            btnAddRow.UseVisualStyleBackColor = true;
+
+            btnDeleteRow.Enabled = false;
+            btnDeleteRow.Name = "btnDeleteRow";
+            btnDeleteRow.Size = new System.Drawing.Size(100, 30);
+            btnDeleteRow.TabIndex = 4;
+            btnDeleteRow.Text = "Delete row";
+            btnDeleteRow.UseVisualStyleBackColor = true;
 
             btnRollback.Enabled = false;
             btnRollback.Name = "btnRollback";

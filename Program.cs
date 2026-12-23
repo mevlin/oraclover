@@ -45,21 +45,6 @@ static class Program
         }
         ThemeManager.SetProfile(themeProfile);
 
-        while (true)
-        {
-            using LoginForm loginForm = new LoginForm();
-            if (loginForm.ShowDialog() != DialogResult.OK)
-            {
-                break;
-            }
-
-            using DatabaseBrowserForm browser =
-                new DatabaseBrowserForm(
-                    loginForm.ConnectionString,
-                    loginForm.UsesTcps,
-                    loginForm.ConnectionIdentity);
-            Application.Run(browser);
-            if (!browser.ReturnToLogin) break;
-        }
+        Application.Run(new MainForm());
     }    
 }

@@ -11,6 +11,7 @@ releases/
 *.user
 .DS_Store
 *.png
+*.exe
 
 # Crash dumps / logs
 *.log
