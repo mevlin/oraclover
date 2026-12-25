@@ -35,29 +35,44 @@ namespace Oraclover
             Path.Combine(AppContext.BaseDirectory, "worksheet.json");
 
         public static List<ConnectionProfile> LoadProfiles() =>
-            Read<List<ConnectionProfile>>(ProfilesPath) ?? new List<ConnectionProfile>();
+            LoadProfiles(ProfilesPath);
 
-        public static void SaveProfile(ConnectionProfile profile)
+        internal static List<ConnectionProfile> LoadProfiles(string path) =>
+            Read<List<ConnectionProfile>>(path) ?? new List<ConnectionProfile>();
+
+        public static void SaveProfile(ConnectionProfile profile) =>
+            SaveProfile(ProfilesPath, profile);
+
+        internal static void SaveProfile(string path, ConnectionProfile profile)
         {
-            Update(ProfilesPath, () => new List<ConnectionProfile>(), profiles =>
+            Update(path, () => new List<ConnectionProfile>(), profiles =>
             {
                 profiles.RemoveAll(p => SameConnection(p, profile));
                 profiles.Add(profile);
             });
         }
 
-        public static void DeleteProfile(ConnectionProfile profile)
+        public static void DeleteProfile(ConnectionProfile profile) =>
+            DeleteProfile(ProfilesPath, profile);
+
+        internal static void DeleteProfile(string path, ConnectionProfile profile)
         {
-            Update(ProfilesPath, () => new List<ConnectionProfile>(),
+            Update(path, () => new List<ConnectionProfile>(),
                 profiles => profiles.RemoveAll(p => SameConnection(p, profile)));
         }
 
         public static WorksheetData LoadWorksheet() =>
-            Read<WorksheetData>(WorksheetPath) ?? new WorksheetData();
+            LoadWorksheet(WorksheetPath);
 
-        public static void AddHistory(string sql)
+        internal static WorksheetData LoadWorksheet(string path) =>
+            Read<WorksheetData>(path) ?? new WorksheetData();
+
+        public static void AddHistory(string sql) =>
+            AddHistory(WorksheetPath, sql);
+
+        internal static void AddHistory(string path, string sql)
         {
-            Update(WorksheetPath, () => new WorksheetData(), data =>
+            Update(path, () => new WorksheetData(), data =>
             {
                 data.History.RemoveAll(item => item == sql);
                 data.History.Insert(0, sql);
@@ -68,9 +83,12 @@ namespace Oraclover
             });
         }
 
-        public static void AddFavorite(string sql)
+        public static void AddFavorite(string sql) =>
+            AddFavorite(WorksheetPath, sql);
+
+        internal static void AddFavorite(string path, string sql)
         {
-            Update(WorksheetPath, () => new WorksheetData(), data =>
+            Update(path, () => new WorksheetData(), data =>
             {
                 if (!data.Favorites.Contains(sql, StringComparer.Ordinal))
                 {
@@ -79,9 +97,12 @@ namespace Oraclover
             });
         }
 
-        public static void RemoveWorksheetEntry(string sql, bool favorite)
+        public static void RemoveWorksheetEntry(string sql, bool favorite) =>
+            RemoveWorksheetEntry(WorksheetPath, sql, favorite);
+
+        internal static void RemoveWorksheetEntry(string path, string sql, bool favorite)
         {
-            Update(WorksheetPath, () => new WorksheetData(), data =>
+            Update(path, () => new WorksheetData(), data =>
                 (favorite ? data.Favorites : data.History).RemoveAll(item => item == sql));
         }
 

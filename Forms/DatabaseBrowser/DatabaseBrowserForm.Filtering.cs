@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
-using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Windows.Forms;
@@ -76,29 +75,11 @@ namespace Oraclover
 
             try
             {
-                List<DataGridViewColumn> columns = new List<DataGridViewColumn>();
-                foreach (DataGridViewColumn column in gridRows.Columns)
-                {
-                    if (column.Visible &&
-                        !string.Equals(column.Name, currentRowIdColumnName, StringComparison.Ordinal))
-                    {
-                        columns.Add(column);
-                    }
-                }
+                List<DataGridViewColumn> columns =
+                    CsvGridExporter.GetColumns(gridRows, currentRowIdColumnName);
 
                 using StreamWriter writer = new StreamWriter(dialog.FileName, false, new UTF8Encoding(true));
-                writer.WriteLine(string.Join(",", columns.ConvertAll(column => EscapeCsv(column.HeaderText))));
-                foreach (DataGridViewRow row in gridRows.Rows)
-                {
-                    if (row.IsNewRow) continue;
-
-                    List<string> values = new List<string>(columns.Count);
-                    foreach (DataGridViewColumn column in columns)
-                    {
-                        values.Add(EscapeCsv(row.Cells[column.Index].Value));
-                    }
-                    writer.WriteLine(string.Join(",", values));
-                }
+                CsvGridExporter.Write(writer, gridRows, columns);
             }
             catch (Exception ex)
             {
@@ -442,35 +423,6 @@ namespace Oraclover
             }
 
             return string.Join(" OR ", expressions);
-        }
-
-        private static string EscapeCsv(object? value)
-        {
-            string text = value == null || value == DBNull.Value
-                ? ""
-                : Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
-
-            if (StartsWithSpreadsheetFormula(text))
-            {
-                text = "'" + text;
-            }
-
-            return $"\"{text.Replace("\"", "\"\"")}\"";
-        }
-
-        private static bool StartsWithSpreadsheetFormula(string value)
-        {
-            foreach (char character in value)
-            {
-                if (char.IsWhiteSpace(character) || char.IsControl(character))
-                {
-                    continue;
-                }
-
-                return character is '=' or '+' or '-' or '@';
-            }
-
-            return false;
         }
 
     }

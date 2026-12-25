@@ -12,7 +12,7 @@ namespace Oraclover
 {
     public sealed class SqlWorksheetForm : Form
     {
-        private readonly string connectionString;
+        private readonly WorksheetExecutor executor;
         private readonly TextBox sqlEditor;
         private readonly DataGridView resultsGrid;
         private readonly Label statusLabel;
@@ -28,12 +28,10 @@ namespace Oraclover
         private string operationName = "";
         private bool busy;
         private bool closeAfterRollback;
-        private OracleConnection? transactionConnection;
-        private OracleTransaction? pendingTransaction;
 
         public SqlWorksheetForm(string connectionString)
         {
-            this.connectionString = connectionString;
+            executor = new WorksheetExecutor(connectionString);
             Text = "SQL Worksheet";
             StartPosition = FormStartPosition.CenterParent;
             ClientSize = new Size(1050, 720);
@@ -171,7 +169,7 @@ namespace Oraclover
                     throw new InvalidOperationException(
                         "Use the worksheet's Commit and Rollback buttons for transaction control.");
                 }
-                if (kind == SqlStatementKind.Ddl && pendingTransaction != null)
+                if (kind == SqlStatementKind.Ddl && executor.PendingTransaction != null)
                     throw new InvalidOperationException(
                         "Resolve pending DML with Commit or Rollback before running DDL. Oracle commits DDL implicitly.");
             }
@@ -202,12 +200,13 @@ namespace Oraclover
             SetBusy(true, "Executing SQL");
             try
             {
-                (DataTable? results, int affected) = await Task.Run(() => ExecuteStatement(statement, kind));
+                (DataTable? results, int affected) = await Task.Run(() =>
+                    executor.ExecuteStatement(statement, kind));
                 resultsGrid.DataSource = results;
                 statusLabel.Text = kind switch
                 {
                     SqlStatementKind.Query => $"Query returned {results!.Rows.Count} row(s)." +
-                        (pendingTransaction == null ? "" : " DML changes are still pending."),
+                        (executor.PendingTransaction == null ? "" : " DML changes are still pending."),
                     SqlStatementKind.Dml => $"{affected} row(s) affected. Changes are pending; commit or roll back.",
                     _ => "DDL executed. Oracle committed it implicitly."
                 };
@@ -223,62 +222,6 @@ namespace Oraclover
             {
                 SetBusy(false);
             }
-        }
-
-        private (DataTable? Results, int Affected) ExecuteStatement(string statement, SqlStatementKind kind)
-        {
-            if (kind == SqlStatementKind.Query)
-            {
-                DataTable results = new DataTable();
-                if (pendingTransaction != null && transactionConnection != null)
-                {
-                    using OracleCommand command = new OracleCommand(statement, transactionConnection)
-                    {
-                        Transaction = pendingTransaction
-                    };
-                    using OracleDataReader reader = command.ExecuteReader();
-                    results.Load(reader);
-                }
-                else
-                {
-                    using OracleConnection connection = new OracleConnection(connectionString);
-                    connection.Open();
-                    using OracleCommand command = new OracleCommand(statement, connection);
-                    using OracleDataReader reader = command.ExecuteReader();
-                    results.Load(reader);
-                }
-                return (results, 0);
-            }
-
-            if (kind == SqlStatementKind.Dml)
-            {
-                if (pendingTransaction == null)
-                {
-                    OracleConnection connection = new OracleConnection(connectionString);
-                    try
-                    {
-                        connection.Open();
-                        pendingTransaction = connection.BeginTransaction();
-                        transactionConnection = connection;
-                    }
-                    catch
-                    {
-                        connection.Dispose();
-                        throw;
-                    }
-                }
-
-                using OracleCommand command = new OracleCommand(statement, transactionConnection)
-                {
-                    Transaction = pendingTransaction
-                };
-                return (null, command.ExecuteNonQuery());
-            }
-
-            using OracleConnection ddlConnection = new OracleConnection(connectionString);
-            ddlConnection.Open();
-            using OracleCommand ddlCommand = new OracleCommand(statement, ddlConnection);
-            return (null, ddlCommand.ExecuteNonQuery());
         }
 
         private void ShowSqlLibrary(bool favorites)
@@ -331,8 +274,8 @@ namespace Oraclover
             historyButton.Enabled = !value;
             favoritesButton.Enabled = !value;
             saveFavoriteButton.Enabled = !value;
-            commitButton.Enabled = !value && pendingTransaction != null;
-            rollbackButton.Enabled = !value && pendingTransaction != null;
+            commitButton.Enabled = !value && executor.PendingTransaction != null;
+            rollbackButton.Enabled = !value && executor.PendingTransaction != null;
             activity.Visible = value;
             if (value)
             {
@@ -360,9 +303,9 @@ namespace Oraclover
 
         private async Task<bool> FinishTransactionAsync(bool commit)
         {
-            if (busy || pendingTransaction == null) return false;
-            OracleTransaction transaction = pendingTransaction;
-            OracleConnection? connection = transactionConnection;
+            if (busy || executor.PendingTransaction == null) return false;
+            OracleTransaction transaction = executor.PendingTransaction;
+            OracleConnection? connection = executor.TransactionConnection;
             SetBusy(true, commit ? "Committing" : "Rolling back");
             bool success = false;
             try
@@ -385,8 +328,7 @@ namespace Oraclover
             }
             finally
             {
-                pendingTransaction = null;
-                transactionConnection = null;
+                executor.ClearTransaction();
                 try
                 {
                     await Task.Run(() =>
@@ -420,7 +362,7 @@ namespace Oraclover
                     "SQL Worksheet", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            if (pendingTransaction == null || closeAfterRollback) return;
+            if (executor.PendingTransaction == null || closeAfterRollback) return;
             e.Cancel = true;
             if (MessageBox.Show(this,
                 "There are uncommitted DML changes. Roll them back before closing?",

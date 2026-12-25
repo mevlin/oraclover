@@ -103,6 +103,31 @@ internal static class SqlStatementParser
                 continue;
             }
 
+            if ((current == 'q' || current == 'Q') &&
+                index + 2 < statement.Length &&
+                statement[index + 1] == '\'')
+            {
+                char openingDelimiter = statement[index + 2];
+                char closingDelimiter = openingDelimiter switch
+                {
+                    '[' => ']',
+                    '(' => ')',
+                    '{' => '}',
+                    '<' => '>',
+                    _ => openingDelimiter
+                };
+                int endQuote = statement.IndexOf(
+                    $"{closingDelimiter}'",
+                    index + 3,
+                    StringComparison.Ordinal);
+                if (endQuote < 0)
+                {
+                    return -1;
+                }
+                index = endQuote + 1;
+                continue;
+            }
+
             if (current == '/' && index + 1 < statement.Length &&
                 statement[index + 1] == '*')
             {

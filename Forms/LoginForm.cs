@@ -108,11 +108,10 @@ namespace Oraclover
             string username = txtUsername.Text.Trim();
             string host = txtAddress.Text.Trim();
             string service = txtService.Text.Trim();
-            if (username.Length == 0 || host.Length > 253 ||
-                Uri.CheckHostName(host) == UriHostNameType.Unknown ||
-                !int.TryParse(txtPort.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture,
-                    out int port) || port is < 1 or > 65535 ||
-                !IsValidServiceName(service))
+            if (username.Length == 0 ||
+                !ConnectionInputValidator.IsValidHost(host) ||
+                !ConnectionInputValidator.IsValidPort(txtPort.Text, out int port) ||
+                !ConnectionInputValidator.IsValidServiceName(service))
             {
                 MessageBox.Show(this, "Enter a valid username, host, port, and service before saving.",
                     "Save connection", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -180,26 +179,21 @@ namespace Oraclover
             string portText = txtPort.Text.Trim();
             string service = txtService.Text.Trim();
 
-            UriHostNameType hostType = Uri.CheckHostName(address);
-            if (address.Length > 253 ||
-                hostType is not UriHostNameType.Dns and
-                not UriHostNameType.IPv4 and
-                not UriHostNameType.IPv6)
+            if (!ConnectionInputValidator.IsValidHost(address))
             {
                 MessageBox.Show("Enter a valid host name or IP address.", "Invalid host",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            if (!int.TryParse(portText, NumberStyles.None, CultureInfo.InvariantCulture,
-                out int port) || port is < 1 or > 65535)
+            if (!ConnectionInputValidator.IsValidPort(portText, out int port))
             {
                 MessageBox.Show("Enter a port between 1 and 65535.", "Invalid port",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            if (!IsValidServiceName(service))
+            if (!ConnectionInputValidator.IsValidServiceName(service))
             {
                 MessageBox.Show(
                     "The service name may contain only letters, numbers, '.', '_', '$', '#', and '-'.",
@@ -322,24 +316,6 @@ namespace Oraclover
             });
         }
 
-        private static bool IsValidServiceName(string service)
-        {
-            if (service.Length == 0 || service.Length > 128) return false;
-
-            foreach (char character in service)
-            {
-                bool isAsciiLetterOrDigit =
-                    character is >= 'A' and <= 'Z' or
-                        >= 'a' and <= 'z' or
-                        >= '0' and <= '9';
-                if (!isAsciiLetterOrDigit && "_$#.-".IndexOf(character) < 0)
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
 
         private void btnCancel_Click(object sender, EventArgs e)
         {
