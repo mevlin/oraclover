@@ -25,6 +25,10 @@
     <PackageReference Include="Oracle.ManagedDataAccess.Core" Version="23.26.401" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Oraclover.Tests" />
+  </ItemGroup>
+
   <Target Name="CopyDatedExe" AfterTargets="Publish">
     <PropertyGroup>
       <ReleaseDate>$(Version)</ReleaseDate>
