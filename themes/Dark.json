@@ -1,0 +1,11 @@
+{
+  "SchemaVersion": 1,
+  "Background": "#1C1C1C",
+  "Surface": "#292929",
+  "Foreground": "#F0F0F0",
+  "Accent": "#3B5578",
+  "Border": "#606060",
+  "AlternateRow": "#242424",
+  "FontFamily": "Segoe UI",
+  "FontSize": 9
+}

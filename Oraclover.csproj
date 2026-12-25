@@ -18,6 +18,10 @@
     <None Update="icon.ico"
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" />
+    <None Update="themes\*.json"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest"
+          ExcludeFromSingleFile="true" />
     <PackageReference Include="Oracle.ManagedDataAccess.Core" Version="23.26.401" />
   </ItemGroup>
 
@@ -31,6 +35,13 @@
     <MakeDir Directories="$(MSBuildProjectDirectory)\releases" />
     <Copy SourceFiles="$(PublishDir)Oraclover.exe" DestinationFiles="$(ReleaseExePath)" />
     <Copy SourceFiles="$(MSBuildProjectDirectory)\icon.ico" DestinationFiles="$(MSBuildProjectDirectory)\releases\icon.ico" />
+    <MakeDir Directories="$(MSBuildProjectDirectory)\releases\themes" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\themes\Light.json"
+          DestinationFiles="$(MSBuildProjectDirectory)\releases\themes\Light.json"
+          Condition="!Exists('$(MSBuildProjectDirectory)\releases\themes\Light.json')" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\themes\Dark.json"
+          DestinationFiles="$(MSBuildProjectDirectory)\releases\themes\Dark.json"
+          Condition="!Exists('$(MSBuildProjectDirectory)\releases\themes\Dark.json')" />
     <GetFileHash Files="$(ReleaseExePath)" Algorithm="SHA256">
       <Output TaskParameter="Hash" PropertyName="ReleaseExeSha256" />
     </GetFileHash>

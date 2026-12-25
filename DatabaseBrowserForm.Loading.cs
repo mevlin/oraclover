@@ -15,6 +15,7 @@ namespace Oraclover
     {
         private async void LstTables_SelectedIndexChanged(object? sender, EventArgs e)
         {
+            if (committingTableChanges) return;
             if (lstTables.SelectedItem is not TableListEntry selectedTableEntry ||
                 selectedTableEntry.TableName == currentTableName)
             {
@@ -48,7 +49,7 @@ namespace Oraclover
             string? requestedWhereText = null,
             bool loadAllRows = false)
         {
-            if (tableLoadCancellation != null) return;
+            if (committingTableChanges || tableLoadCancellation != null) return;
 
             string previousTextFilter = preserveFilters ? txtRowFilter.Text : "";
             string previousWhereText = requestedWhereText ??

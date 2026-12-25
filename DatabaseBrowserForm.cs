@@ -196,6 +196,7 @@ namespace Oraclover
         private bool waitingForGridPaint;
         private bool monospaceGridEnabled;
         private bool actionButtonsUpdateQueued;
+        private bool committingTableChanges;
         private string? cellFormattingTableName;
         private long cellFormattingCount;
         private long cellFormattingElapsedTicks;
@@ -243,7 +244,7 @@ namespace Oraclover
             }
             if (applicationIcon != null) Icon = applicationIcon;
 
-            isConnected = TestConnection();
+            isConnected = false;
             UpdateConnectionStatus(isConnected);
 
             lstTables.SelectedIndexChanged += LstTables_SelectedIndexChanged;
@@ -286,11 +287,7 @@ namespace Oraclover
             ApplyThemeProfile();
             LayoutMainHeader();
             reconnectTimer.Start();
-            if (isConnected)
-            {
-                _ = DetectDatabaseCharacterSetAsync();
-                _ = LoadTablesAsync();
-            }
+            ReconnectTimer_Tick(this, EventArgs.Empty);
         }
 
         private void InitializeTextEncodingSelector()
@@ -526,7 +523,7 @@ namespace Oraclover
         private void UpdateConnectionStatus(bool isConnected)
         {
             lblStatus.BackColor = isConnected ? System.Drawing.Color.Green : System.Drawing.Color.Red;
-            lblStatus.ForeColor = ThemeManager.ParseColor(ThemeManager.CurrentProfile.Foreground);
+            lblStatus.ForeColor = ThemeManager.GetReadableTextColor(lblStatus.BackColor);
             string transport = usesTcps ? "TCPS" : "TCP";
             lblStatus.Text = isConnected
                 ? $"Connected | {transport}"
@@ -535,7 +532,7 @@ namespace Oraclover
 
         private async void ReconnectTimer_Tick(object? sender, EventArgs e)
         {
-            if (reconnectCheckInProgress || IsDisposed || Disposing) return;
+            if (reconnectCheckInProgress || committingTableChanges || IsDisposed || Disposing) return;
 
             reconnectCheckInProgress = true;
             try
@@ -564,7 +561,7 @@ namespace Oraclover
             bool isDarkTheme = ThemeManager.ParseColor(
                 ThemeManager.CurrentProfile.Background).GetBrightness() < 0.5F;
             gridNullTextColor = isDarkTheme
-                ? Color.FromArgb(130, 130, 130)
+                ? Color.FromArgb(165, 165, 165)
                 : SystemColors.GrayText;
             stagedCellBackColor = isDarkTheme
                 ? Color.FromArgb(92, 82, 42)
@@ -659,6 +656,13 @@ namespace Oraclover
 
         private void DatabaseBrowserForm_FormClosing(object? sender, FormClosingEventArgs e)
         {
+            if (committingTableChanges)
+            {
+                e.Cancel = true;
+                MessageBox.Show(this, "Wait for the table commit to finish.",
+                    "Commit in progress", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
             if (HasStagedChanges() && MessageBox.Show(
                     "There are changes that have not been committed. Discard them and close?",
                     "Uncommitted changes",
@@ -670,6 +674,15 @@ namespace Oraclover
                 return;
             }
 
+            foreach (SqlWorksheetForm worksheet in openWorksheets.ToArray())
+            {
+                worksheet.Close();
+                if (!worksheet.IsDisposed)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+            }
             CancelTableLoad();
         }
 

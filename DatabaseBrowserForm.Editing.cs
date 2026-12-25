@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Diagnostics;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Oracle.ManagedDataAccess.Client;
 
@@ -8,8 +10,9 @@ namespace Oraclover
 {
     public partial class DatabaseBrowserForm
     {
-        private void BtnCommit_Click(object? sender, EventArgs e)
+        private async void BtnCommit_Click(object? sender, EventArgs e)
         {
+            if (committingTableChanges || tableLoadCancellation != null) return;
             if (!gridRows.EndEdit())
             {
                 MessageBox.Show("The current cell value is invalid. Correct it or roll back the edits.",
@@ -35,80 +38,95 @@ namespace Oraclover
                 return;
             }
 
+            string tableName = currentTableName;
+            DataTable table = currentTable;
+            List<string> primaryKeys = new List<string>(currentPrimaryKeyColumns);
+            string? rowIdColumn = currentRowIdColumnName;
+            RowLocator[] deletedLocators;
             try
             {
-                using OracleConnection connection = new OracleConnection(connectionString);
-                connection.Open();
-                using OracleTransaction transaction = connection.BeginTransaction();
-
-                try
-                {
-                    foreach (DataRow row in deletedRows)
-                    {
-                        DeleteRow(
-                            connection,
-                            transaction,
-                            currentTableName,
-                            BuildRowLocator(currentTableName, row));
-                    }
-
-                    foreach (DataRow row in changedRows)
-                    {
-                        UpdateRow(connection, transaction, currentTableName,
-                            currentPrimaryKeyColumns, currentRowIdColumnName, row);
-                    }
-
-                    foreach (DataRow row in addedRows)
-                    {
-                        InsertRow(connection, transaction, currentTableName, row,
-                            currentRowIdColumnName);
-                    }
-
-                    foreach (PendingBlobEdit edit in pendingBlobEdits)
-                    {
-                        UpdateBlob(
-                            connection,
-                            transaction,
-                            currentTableName,
-                            edit.ColumnName,
-                            edit.Locator,
-                            edit.Bytes);
-                    }
-
-                    transaction.Commit();
-                    currentTable.AcceptChanges();
-                    RestorePrimaryKeyCellReadOnlyState();
-                    pendingBlobEdits.Clear();
-                    UpdateTableInfo();
-                    UpdateActionButtons();
-                    MessageBox.Show("Changes committed.", "Commit complete",
-                        MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
-                catch (Exception ex)
-                {
-                    AppErrorLog.Write(ex, $"Committing changes to table: {currentTableName}");
-                    string message = ex.Message;
-                    try
-                    {
-                        transaction.Rollback();
-                    }
-                    catch (Exception rollbackException)
-                    {
-                        AppErrorLog.Write(
-                            rollbackException,
-                            $"Rolling back failed commit for table: {currentTableName}");
-                        message += $"{Environment.NewLine}Rollback failed: {rollbackException.Message}";
-                    }
-
-                    MessageBox.Show($"The changes were not committed: {message}", "Commit failed",
-                        MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
+                deletedLocators = Array.ConvertAll(
+                    deletedRows, row => BuildRowLocator(tableName, row));
             }
             catch (Exception ex)
             {
-                AppErrorLog.Write(ex, $"Committing changes to table: {currentTableName}");
-                MessageBox.Show($"Unable to commit changes: {ex.Message}", "Commit failed",
+                AppErrorLog.Write(ex, $"Preparing changes to table: {tableName}");
+                MessageBox.Show($"Unable to prepare changes: {ex.Message}", "Commit failed",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            PendingBlobEdit[] blobEdits = pendingBlobEdits.ToArray();
+            using System.Windows.Forms.Timer progressTimer = new System.Windows.Forms.Timer();
+            Stopwatch elapsed = Stopwatch.StartNew();
+            progressTimer.Interval = 250;
+            progressTimer.Tick += (_, _) =>
+                lblTableInfo.Text = $"Committing... {elapsed.Elapsed:hh\\:mm\\:ss} elapsed (remaining time unknown).";
+            committingTableChanges = true;
+            Enabled = false;
+            UseWaitCursor = true;
+            lblTableInfo.Text = "Committing... (remaining time unknown).";
+            progressTimer.Start();
+            try
+            {
+                await Task.Run(() =>
+                {
+                    using OracleConnection connection = new OracleConnection(connectionString);
+                    connection.Open();
+                    using OracleTransaction transaction = connection.BeginTransaction();
+                    bool commitStarted = false;
+                    try
+                    {
+                        foreach (RowLocator locator in deletedLocators)
+                            DeleteRow(connection, transaction, tableName, locator);
+                        foreach (DataRow row in changedRows)
+                            UpdateRow(connection, transaction, tableName, primaryKeys, rowIdColumn, row);
+                        foreach (DataRow row in addedRows)
+                            InsertRow(connection, transaction, tableName, row, rowIdColumn);
+                        foreach (PendingBlobEdit edit in blobEdits)
+                            UpdateBlob(connection, transaction, tableName, edit.ColumnName, edit.Locator, edit.Bytes);
+                        commitStarted = true;
+                        transaction.Commit();
+                    }
+                    catch (Exception ex)
+                    {
+                        if (commitStarted)
+                            throw new InvalidOperationException(
+                                "Commit failed; the final database state may be uncertain. Verify it before retrying.", ex);
+                        try
+                        {
+                            transaction.Rollback();
+                        }
+                        catch (Exception rollbackException)
+                        {
+                            throw new AggregateException(
+                                "The changes failed and rollback also failed; the database state may be uncertain.",
+                                ex, rollbackException);
+                        }
+                        throw;
+                    }
+                });
+                table.AcceptChanges();
+                RestorePrimaryKeyCellReadOnlyState();
+                pendingBlobEdits.Clear();
+                MessageBox.Show("Changes committed.", "Commit complete",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                AppErrorLog.Write(ex, $"Committing changes to table: {tableName}");
+                MessageBox.Show(
+                    $"Unable to complete the commit: {ex.Message}{Environment.NewLine}" +
+                    "Verify the database state before retrying.", "Commit failed",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                progressTimer.Stop();
+                committingTableChanges = false;
+                Enabled = true;
+                UseWaitCursor = false;
+                UpdateTableInfo();
+                UpdateActionButtons();
             }
         }
 

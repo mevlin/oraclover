@@ -362,46 +362,77 @@ namespace Oraclover
             }
         }
 
-        private void ShowDiagnostic(string title, string query)
+        private async void ShowDiagnostic(string title, string query)
         {
+            Form resultsWindow = new Form
+            {
+                Text = title,
+                StartPosition = FormStartPosition.CenterParent,
+                Size = new Size(1100, 650),
+                MinimumSize = new Size(700, 400),
+                Icon = Icon
+            };
+            Label status = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 30,
+                Padding = new Padding(8, 0, 0, 0),
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            ProgressBar progress = new ProgressBar
+            {
+                Dock = DockStyle.Top,
+                Style = ProgressBarStyle.Marquee,
+                Height = 8
+            };
+            DataGridView resultsGrid = new DataGridView
+            {
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.DisplayedCells,
+                Dock = DockStyle.Fill,
+                ReadOnly = true,
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect
+            };
+            resultsWindow.Controls.Add(resultsGrid);
+            resultsWindow.Controls.Add(progress);
+            resultsWindow.Controls.Add(status);
+            ThemeManager.Apply(resultsWindow, ThemeManager.CurrentProfile);
+            Stopwatch elapsed = Stopwatch.StartNew();
+            using System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 250 };
+            void UpdateStatus() =>
+                status.Text = $"Loading... {elapsed.Elapsed:hh\\:mm\\:ss} elapsed (remaining time unknown).";
+            timer.Tick += (_, _) =>
+            {
+                if (resultsWindow.IsDisposed) timer.Stop();
+                else UpdateStatus();
+            };
+            UpdateStatus();
+            timer.Start();
+            resultsWindow.Show(this);
             try
             {
-                DataTable results = new DataTable();
-                using (OracleConnection connection = new OracleConnection(connectionString))
+                DataTable results = await Task.Run(() =>
                 {
+                    DataTable table = new DataTable();
+                    using OracleConnection connection = new OracleConnection(connectionString);
                     connection.Open();
                     using OracleCommand command = new OracleCommand(query, connection);
                     using OracleDataReader reader = command.ExecuteReader();
-                    results.Load(reader);
-                }
-
-                using Form resultsWindow = new Form
-                {
-                    Text = title,
-                    StartPosition = FormStartPosition.CenterParent,
-                    Size = new Size(1100, 650),
-                    MinimumSize = new Size(700, 400),
-                    FormBorderStyle = FormBorderStyle.Sizable,
-                    MaximizeBox = true,
-                    Icon = Icon
-                };
-                DataGridView resultsGrid = new DataGridView
-                {
-                    AllowUserToAddRows = false,
-                    AllowUserToDeleteRows = false,
-                    AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.DisplayedCells,
-                    Dock = DockStyle.Fill,
-                    ReadOnly = true,
-                    SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-                    DataSource = results
-                };
-                resultsWindow.Controls.Add(resultsGrid);
-                ThemeManager.Apply(resultsWindow, ThemeManager.CurrentProfile);
-                resultsWindow.ShowDialog(this);
+                    table.Load(reader);
+                    return table;
+                });
+                if (resultsWindow.IsDisposed) return;
+                timer.Stop();
+                progress.Visible = false;
+                resultsGrid.DataSource = results;
+                status.Text = $"{results.Rows.Count:N0} row(s) returned in {elapsed.Elapsed:hh\\:mm\\:ss}.";
             }
             catch (Exception ex)
             {
                 AppErrorLog.Write(ex, $"Loading diagnostic: {title}");
+                if (IsDisposed || Disposing) return;
+                if (!resultsWindow.IsDisposed) resultsWindow.Close();
                 MessageBox.Show($"Unable to load {title}: {ex.Message}", title,
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
             }

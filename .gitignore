@@ -15,3 +15,7 @@ releases/
 
 # Crash dumps / logs
 *.log
+
+# Local connection profiles and SQL history
+connections.json*
+worksheet.json*

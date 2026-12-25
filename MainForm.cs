@@ -13,6 +13,7 @@ namespace Oraclover
         private readonly Button openBrowserButton;
         private readonly Button connectButton;
         private readonly Button disconnectButton;
+        private readonly Button themeButton;
         private readonly System.Threading.Timer memoryCleanupTimer;
         private string? connectionString;
         private bool usesTcps;
@@ -74,6 +75,13 @@ namespace Oraclover
                 Text = "Connect to database...",
                 UseVisualStyleBackColor = true
             };
+            themeButton = new Button
+            {
+                Location = new Point(291, 18),
+                Size = new Size(245, 32),
+                Text = "Appearance...",
+                UseVisualStyleBackColor = true
+            };
             Button exitButton = new Button
             {
                 Location = new Point(291, 199),
@@ -85,6 +93,11 @@ namespace Oraclover
             openBrowserButton.Click += (_, _) => OpenBrowserWindow();
             disconnectButton.Click += (_, _) => DisconnectAndLogin();
             connectButton.Click += (_, _) => ShowLoginWindow();
+            themeButton.Click += (_, _) =>
+            {
+                using ThemeEditorForm editor = new ThemeEditorForm(ThemeManager.CurrentProfile);
+                editor.ShowDialog(this);
+            };
             exitButton.Click += (_, _) => Close();
             Shown += (_, _) => ShowLoginWindow();
             Activated += (_, _) => BringToFront();
@@ -96,12 +109,14 @@ namespace Oraclover
             Controls.Add(openBrowserButton);
             Controls.Add(disconnectButton);
             Controls.Add(connectButton);
+            Controls.Add(themeButton);
             Controls.Add(exitButton);
 
             Icon? applicationIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             if (applicationIcon != null) Icon = applicationIcon;
 
             ThemeManager.Apply(this, ThemeManager.CurrentProfile);
+            ThemeManager.ProfileChanged += ApplyThemeProfile;
             UpdateConnectionStatus();
             memoryCleanupTimer = new System.Threading.Timer(
                 static _ => GC.Collect(
@@ -113,7 +128,14 @@ namespace Oraclover
             {
                 memoryCleanupTimer.Dispose();
                 headingFont.Dispose();
+                ThemeManager.ProfileChanged -= ApplyThemeProfile;
             };
+        }
+
+        private void ApplyThemeProfile()
+        {
+            ThemeManager.Apply(this, ThemeManager.CurrentProfile);
+            UpdateConnectionStatus();
         }
 
         private void ShowLoginWindow()

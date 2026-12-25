@@ -1,6 +1,10 @@
 using System;
 using System.Data;
+using System.Diagnostics;
 using System.Drawing;
+using System.IO;
+using System.Text.Json;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Oracle.ManagedDataAccess.Client;
 
@@ -15,6 +19,15 @@ namespace Oraclover
         private readonly Button runButton;
         private readonly Button commitButton;
         private readonly Button rollbackButton;
+        private readonly Button historyButton;
+        private readonly Button favoritesButton;
+        private readonly Button saveFavoriteButton;
+        private readonly ProgressBar activity;
+        private readonly System.Windows.Forms.Timer activityTimer = new System.Windows.Forms.Timer();
+        private readonly Stopwatch operationTime = new Stopwatch();
+        private string operationName = "";
+        private bool busy;
+        private bool closeAfterRollback;
         private OracleConnection? transactionConnection;
         private OracleTransaction? pendingTransaction;
 
@@ -60,6 +73,18 @@ namespace Oraclover
                 Text = "Rollback",
                 UseVisualStyleBackColor = true
             };
+            historyButton = new Button { AutoSize = true, Text = "History..." };
+            favoritesButton = new Button { AutoSize = true, Text = "Favorites..." };
+            saveFavoriteButton = new Button { AutoSize = true, Text = "Save favorite" };
+            activity = new ProgressBar
+            {
+                Style = ProgressBarStyle.Marquee,
+                MarqueeAnimationSpeed = 30,
+                Visible = false,
+                Width = 90,
+                Height = 20,
+                Margin = new Padding(12, 6, 3, 3)
+            };
 
             FlowLayoutPanel commands = new FlowLayoutPanel
             {
@@ -72,6 +97,10 @@ namespace Oraclover
             commands.Controls.Add(runButton);
             commands.Controls.Add(commitButton);
             commands.Controls.Add(rollbackButton);
+            commands.Controls.Add(historyButton);
+            commands.Controls.Add(favoritesButton);
+            commands.Controls.Add(saveFavoriteButton);
+            commands.Controls.Add(activity);
 
             resultsGrid = new DataGridView
             {
@@ -111,207 +140,296 @@ namespace Oraclover
             runButton.Click += RunButton_Click;
             commitButton.Click += CommitButton_Click;
             rollbackButton.Click += RollbackButton_Click;
+            historyButton.Click += (_, _) => ShowSqlLibrary(false);
+            favoritesButton.Click += (_, _) => ShowSqlLibrary(true);
+            saveFavoriteButton.Click += (_, _) => SaveFavorite();
+            activityTimer.Interval = 250;
+            activityTimer.Tick += (_, _) => UpdateActivityStatus();
+            Disposed += (_, _) => activityTimer.Dispose();
+            sqlEditor.KeyDown += (_, e) =>
+            {
+                if (e.Control && e.KeyCode == Keys.Enter)
+                {
+                    e.SuppressKeyPress = true;
+                    RunButton_Click(runButton, EventArgs.Empty);
+                }
+            };
             FormClosing += SqlWorksheetForm_FormClosing;
         }
 
-        private void RunButton_Click(object? sender, EventArgs e)
+        private async void RunButton_Click(object? sender, EventArgs e)
         {
+            if (busy) return;
+            string statement;
+            SqlStatementKind kind;
             try
             {
-                string statement = NormalizeStatement(sqlEditor.Text);
-                switch (ClassifyStatement(statement))
+                statement = NormalizeStatement(sqlEditor.Text);
+                kind = ClassifyStatement(statement);
+                if (kind == SqlStatementKind.TransactionControl)
                 {
-                    case SqlStatementKind.Query:
-                        RunQuery(statement);
-                        break;
-                    case SqlStatementKind.Dml:
-                        RunDml(statement);
-                        break;
-                    case SqlStatementKind.Ddl:
-                        RunDdl(statement);
-                        break;
-                    default:
-                        throw new InvalidOperationException(
-                            "Use the worksheet's Commit and Rollback buttons for transaction control. " +
-                            "This worksheet accepts SELECT/WITH queries, DML, and DDL statements.");
+                    throw new InvalidOperationException(
+                        "Use the worksheet's Commit and Rollback buttons for transaction control.");
                 }
+                if (kind == SqlStatementKind.Ddl && pendingTransaction != null)
+                    throw new InvalidOperationException(
+                        "Resolve pending DML with Commit or Rollback before running DDL. Oracle commits DDL implicitly.");
             }
             catch (Exception ex)
             {
                 AppErrorLog.Write(ex, "Executing SQL worksheet statement");
                 statusLabel.Text = "SQL failed.";
-                MessageBox.Show($"Unable to run SQL: {ex.Message}", "SQL Worksheet",
+                MessageBox.Show(this, $"Unable to run SQL: {ex.Message}", "SQL Worksheet",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            if (kind == SqlStatementKind.Ddl && MessageBox.Show(this,
+                "Oracle commits DDL implicitly. This statement cannot be undone with Rollback. Continue?",
+                "Execute DDL", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+
+            try
+            {
+                LocalDataStore.AddHistory(statement);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                or JsonException or NotSupportedException)
+            {
+                ReportLibraryError(ex);
+            }
+
+            SetBusy(true, "Executing SQL");
+            try
+            {
+                (DataTable? results, int affected) = await Task.Run(() => ExecuteStatement(statement, kind));
+                resultsGrid.DataSource = results;
+                statusLabel.Text = kind switch
+                {
+                    SqlStatementKind.Query => $"Query returned {results!.Rows.Count} row(s)." +
+                        (pendingTransaction == null ? "" : " DML changes are still pending."),
+                    SqlStatementKind.Dml => $"{affected} row(s) affected. Changes are pending; commit or roll back.",
+                    _ => "DDL executed. Oracle committed it implicitly."
+                };
+            }
+            catch (Exception ex)
+            {
+                AppErrorLog.Write(ex, "Executing SQL worksheet statement");
+                statusLabel.Text = "SQL failed.";
+                MessageBox.Show(this, $"Unable to run SQL: {ex.Message}", "SQL Worksheet",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                SetBusy(false);
             }
         }
 
-        private void RunQuery(string statement)
+        private (DataTable? Results, int Affected) ExecuteStatement(string statement, SqlStatementKind kind)
         {
-            DataTable results = new DataTable();
-            if (pendingTransaction != null && transactionConnection != null)
+            if (kind == SqlStatementKind.Query)
             {
+                DataTable results = new DataTable();
+                if (pendingTransaction != null && transactionConnection != null)
+                {
+                    using OracleCommand command = new OracleCommand(statement, transactionConnection)
+                    {
+                        Transaction = pendingTransaction
+                    };
+                    using OracleDataReader reader = command.ExecuteReader();
+                    results.Load(reader);
+                }
+                else
+                {
+                    using OracleConnection connection = new OracleConnection(connectionString);
+                    connection.Open();
+                    using OracleCommand command = new OracleCommand(statement, connection);
+                    using OracleDataReader reader = command.ExecuteReader();
+                    results.Load(reader);
+                }
+                return (results, 0);
+            }
+
+            if (kind == SqlStatementKind.Dml)
+            {
+                if (pendingTransaction == null)
+                {
+                    OracleConnection connection = new OracleConnection(connectionString);
+                    try
+                    {
+                        connection.Open();
+                        pendingTransaction = connection.BeginTransaction();
+                        transactionConnection = connection;
+                    }
+                    catch
+                    {
+                        connection.Dispose();
+                        throw;
+                    }
+                }
+
                 using OracleCommand command = new OracleCommand(statement, transactionConnection)
                 {
                     Transaction = pendingTransaction
                 };
-                using OracleDataReader reader = command.ExecuteReader();
-                results.Load(reader);
+                return (null, command.ExecuteNonQuery());
+            }
+
+            using OracleConnection ddlConnection = new OracleConnection(connectionString);
+            ddlConnection.Open();
+            using OracleCommand ddlCommand = new OracleCommand(statement, ddlConnection);
+            return (null, ddlCommand.ExecuteNonQuery());
+        }
+
+        private void ShowSqlLibrary(bool favorites)
+        {
+            using SqlLibraryForm library = new SqlLibraryForm(favorites);
+            if (library.ShowDialog(this) == DialogResult.OK && library.SelectedSql != null)
+            {
+                if (!string.IsNullOrWhiteSpace(sqlEditor.Text) &&
+                    MessageBox.Show(this, "Replace the SQL currently in the editor?", "Load SQL",
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                        MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                sqlEditor.Text = library.SelectedSql;
+            }
+        }
+
+        private void SaveFavorite()
+        {
+            string sql = sqlEditor.Text.Trim();
+            if (sql.Length == 0)
+            {
+                MessageBox.Show(this, "Enter SQL before saving a favorite.", "SQL favorites",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            try
+            {
+                LocalDataStore.AddFavorite(sql);
+                statusLabel.Text = "SQL saved to favorites.";
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                or JsonException or NotSupportedException)
+            {
+                ReportLibraryError(ex);
+            }
+        }
+
+        private void ReportLibraryError(Exception ex)
+        {
+            AppErrorLog.Write(ex, "Accessing SQL history and favorites");
+            MessageBox.Show(this, $"Unable to access SQL history and favorites next to the executable: {ex.Message}",
+                "SQL library", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+
+        private void SetBusy(bool value, string name = "")
+        {
+            busy = value;
+            operationName = name;
+            runButton.Enabled = !value;
+            sqlEditor.ReadOnly = value;
+            historyButton.Enabled = !value;
+            favoritesButton.Enabled = !value;
+            saveFavoriteButton.Enabled = !value;
+            commitButton.Enabled = !value && pendingTransaction != null;
+            rollbackButton.Enabled = !value && pendingTransaction != null;
+            activity.Visible = value;
+            if (value)
+            {
+                operationTime.Restart();
+                UpdateActivityStatus();
+                activityTimer.Start();
             }
             else
             {
-                using OracleConnection connection = new OracleConnection(connectionString);
-                connection.Open();
-                using OracleCommand command = new OracleCommand(statement, connection);
-                using OracleDataReader reader = command.ExecuteReader();
-                results.Load(reader);
+                activityTimer.Stop();
+                operationTime.Stop();
             }
-
-            resultsGrid.DataSource = results;
-            statusLabel.Text = pendingTransaction == null
-                ? $"Query returned {results.Rows.Count} row(s)."
-                : $"Query returned {results.Rows.Count} row(s). DML changes are still pending.";
         }
 
-        private void RunDml(string statement)
+        private void UpdateActivityStatus()
         {
-            if (pendingTransaction == null)
+            statusLabel.Text = $"{operationName}... {operationTime.Elapsed:hh\\:mm\\:ss} elapsed (remaining time unknown).";
+        }
+
+        private async void CommitButton_Click(object? sender, EventArgs e) =>
+            await FinishTransactionAsync(commit: true);
+
+        private async void RollbackButton_Click(object? sender, EventArgs e) =>
+            await FinishTransactionAsync(commit: false);
+
+        private async Task<bool> FinishTransactionAsync(bool commit)
+        {
+            if (busy || pendingTransaction == null) return false;
+            OracleTransaction transaction = pendingTransaction;
+            OracleConnection? connection = transactionConnection;
+            SetBusy(true, commit ? "Committing" : "Rolling back");
+            bool success = false;
+            try
             {
-                OracleConnection connection = new OracleConnection(connectionString);
+                await Task.Run(() =>
+                {
+                    if (commit) transaction.Commit();
+                    else transaction.Rollback();
+                });
+                statusLabel.Text = commit ? "Changes committed." : "Pending changes rolled back.";
+                success = true;
+            }
+            catch (Exception ex)
+            {
+                string action = commit ? "Commit" : "Rollback";
+                AppErrorLog.Write(ex, $"{action} SQL worksheet transaction");
+                statusLabel.Text = $"{action} failed; the final database state may be uncertain.";
+                MessageBox.Show(this, $"{action} failed; the final database state may be uncertain: {ex.Message}",
+                    $"{action} failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                pendingTransaction = null;
+                transactionConnection = null;
                 try
                 {
-                    connection.Open();
-                    pendingTransaction = connection.BeginTransaction();
-                    transactionConnection = connection;
+                    await Task.Run(() =>
+                    {
+                        try { transaction.Dispose(); }
+                        finally { connection?.Dispose(); }
+                    });
                 }
-                catch
+                catch (Exception ex)
                 {
-                    connection.Dispose();
-                    throw;
+                    AppErrorLog.Write(ex, "Disposing SQL worksheet transaction");
+                    statusLabel.Text = "Transaction cleanup failed; the database state may be uncertain.";
+                    MessageBox.Show(this, $"Transaction cleanup failed: {ex.Message}",
+                        "SQL Worksheet", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    success = false;
+                }
+                finally
+                {
+                    SetBusy(false);
                 }
             }
-
-            using OracleCommand command = new OracleCommand(statement, transactionConnection)
-            {
-                Transaction = pendingTransaction
-            };
-            int rowsAffected = command.ExecuteNonQuery();
-            resultsGrid.DataSource = null;
-            commitButton.Enabled = true;
-            rollbackButton.Enabled = true;
-            statusLabel.Text = $"{rowsAffected} row(s) affected. Changes are pending; commit or roll back.";
+            return success;
         }
 
-        private void RunDdl(string statement)
+        private async void SqlWorksheetForm_FormClosing(object? sender, FormClosingEventArgs e)
         {
-            if (pendingTransaction != null)
-            {
-                throw new InvalidOperationException(
-                    "Resolve pending DML with Commit or Rollback before running DDL. " +
-                    "Oracle commits DDL implicitly.");
-            }
-
-            DialogResult result = MessageBox.Show(
-                "Oracle commits DDL implicitly. This statement cannot be undone with Rollback. Continue?",
-                "Execute DDL",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Warning,
-                MessageBoxDefaultButton.Button2);
-            if (result != DialogResult.Yes) return;
-
-            using OracleConnection connection = new OracleConnection(connectionString);
-            connection.Open();
-            using OracleCommand command = new OracleCommand(statement, connection);
-            command.ExecuteNonQuery();
-            resultsGrid.DataSource = null;
-            statusLabel.Text = "DDL executed. Oracle committed it implicitly.";
-        }
-
-        private void CommitButton_Click(object? sender, EventArgs e)
-        {
-            if (pendingTransaction == null)
-            {
-                statusLabel.Text = "There are no pending changes to commit.";
-                return;
-            }
-
-            try
-            {
-                pendingTransaction.Commit();
-                statusLabel.Text = "Changes committed.";
-            }
-            catch (Exception ex)
-            {
-                AppErrorLog.Write(ex, "Committing SQL worksheet transaction");
-                statusLabel.Text = "Commit failed; the final database state may be uncertain.";
-                MessageBox.Show(
-                    $"Commit failed. The final database state may be uncertain: {ex.Message}",
-                    "Commit failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            finally
-            {
-                EndTransaction();
-            }
-        }
-
-        private void RollbackButton_Click(object? sender, EventArgs e)
-        {
-            RollbackPendingTransaction();
-        }
-
-        private bool RollbackPendingTransaction()
-        {
-            if (pendingTransaction == null)
-            {
-                statusLabel.Text = "There are no pending changes to roll back.";
-                return true;
-            }
-
-            try
-            {
-                pendingTransaction.Rollback();
-                statusLabel.Text = "Pending changes rolled back.";
-                return true;
-            }
-            catch (Exception ex)
-            {
-                AppErrorLog.Write(ex, "Rolling back SQL worksheet transaction");
-                statusLabel.Text = "Rollback failed.";
-                MessageBox.Show($"Rollback failed: {ex.Message}", "Rollback failed",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
-            }
-            finally
-            {
-                EndTransaction();
-            }
-        }
-
-        private void EndTransaction()
-        {
-            OracleTransaction? transaction = pendingTransaction;
-            OracleConnection? connection = transactionConnection;
-            pendingTransaction = null;
-            transactionConnection = null;
-            commitButton.Enabled = false;
-            rollbackButton.Enabled = false;
-
-            transaction?.Dispose();
-            connection?.Dispose();
-        }
-
-        private void SqlWorksheetForm_FormClosing(object? sender, FormClosingEventArgs e)
-        {
-            if (pendingTransaction == null) return;
-
-            DialogResult result = MessageBox.Show(
-                "There are uncommitted DML changes. Roll them back before closing?",
-                "Uncommitted SQL changes",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Warning,
-                MessageBoxDefaultButton.Button2);
-            if (result != DialogResult.Yes || !RollbackPendingTransaction())
+            if (busy)
             {
                 e.Cancel = true;
+                MessageBox.Show(this, "Wait for the current database operation to finish.",
+                    "SQL Worksheet", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (pendingTransaction == null || closeAfterRollback) return;
+            e.Cancel = true;
+            if (MessageBox.Show(this,
+                "There are uncommitted DML changes. Roll them back before closing?",
+                "Uncommitted SQL changes", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2) == DialogResult.Yes &&
+                await FinishTransactionAsync(commit: false))
+            {
+                closeAfterRollback = true;
+                Close();
             }
         }
 

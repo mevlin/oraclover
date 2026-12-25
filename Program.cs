@@ -22,11 +22,7 @@ static class Program
             $".NET: {Environment.Version}");
 
         ThemeProfile themeProfile;
-        if (!ThemeManager.ThemeEditorEnabled)
-        {
-            themeProfile = ThemeProfile.CreateLight();
-        }
-        else
+        if (ThemeManager.ThemeEditorEnabled)
         {
             try
             {
@@ -35,16 +31,28 @@ static class Program
             catch (Exception ex)
             {
                 AppErrorLog.Write(ex, "Loading saved theme profile");
+                try
+                {
+                    themeProfile = ThemeProfileStore.LoadLight();
+                }
+                catch (Exception fallbackException)
+                {
+                    AppErrorLog.Write(fallbackException, "Loading the default light theme");
+                    themeProfile = ThemeProfile.CreateFallbackLight();
+                }
                 MessageBox.Show(
-                    $"Unable to load the saved theme profile. The default theme will be used.{Environment.NewLine}{ex.Message}",
+                    $"Unable to load the selected theme. A light theme will be used.{Environment.NewLine}{ex.Message}",
                     "Theme profile",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
-                themeProfile = ThemeProfile.CreateLight();
             }
+        }
+        else
+        {
+            themeProfile = ThemeProfile.CreateFallbackLight();
         }
         ThemeManager.SetProfile(themeProfile);
 
         Application.Run(new MainForm());
-    }    
+    }
 }

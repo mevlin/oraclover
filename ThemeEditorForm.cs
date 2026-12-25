@@ -10,6 +10,7 @@ namespace Oraclover
     internal sealed class ThemeEditorForm : Form
     {
         private readonly ThemeProfile profile;
+        private readonly ComboBox themeFiles = new ComboBox();
         private readonly ComboBox fontFamily = new ComboBox();
         private readonly NumericUpDown fontSize = new NumericUpDown();
         private readonly Panel previewPanel = new Panel();
@@ -71,18 +72,19 @@ namespace Oraclover
                 settings.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
             }
 
-            Button lightPreset = new Button { Dock = DockStyle.Fill, Text = "Light preset" };
-            Button darkPreset = new Button { Dock = DockStyle.Fill, Text = "Dark preset" };
-            FlowLayoutPanel presets = new FlowLayoutPanel
+            Label themeFilesLabel = new Label
             {
                 Dock = DockStyle.Fill,
-                FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = false
+                Text = "Theme",
+                TextAlign = ContentAlignment.MiddleLeft
             };
-            presets.Controls.Add(lightPreset);
-            presets.Controls.Add(darkPreset);
-            settings.Controls.Add(presets, 0, 0);
-            settings.SetColumnSpan(presets, 2);
+            themeFiles.Dock = DockStyle.Fill;
+            themeFiles.DropDownStyle = ComboBoxStyle.DropDownList;
+            themeFiles.AccessibleName = "Theme";
+            themeFiles.DropDownWidth = 300;
+            themeFiles.MaxDropDownItems = 12;
+            settings.Controls.Add(themeFilesLabel, 0, 0);
+            settings.Controls.Add(themeFiles, 1, 0);
 
             Label fontLabel = new Label
             {
@@ -202,10 +204,12 @@ namespace Oraclover
             Button applyButton = new Button { AutoSize = true, Text = "Apply theme" };
             Button saveButton = new Button { AutoSize = true, Text = "Save profile..." };
             Button importButton = new Button { AutoSize = true, Text = "Import profile..." };
+            Button resetButton = new Button { AutoSize = true, Text = "Reset to default" };
             actions.Controls.Add(cancelButton);
             actions.Controls.Add(applyButton);
             actions.Controls.Add(saveButton);
             actions.Controls.Add(importButton);
+            actions.Controls.Add(resetButton);
 
             layout.Controls.Add(settingsGroup, 0, 0);
             layout.Controls.Add(previewGroup, 1, 0);
@@ -218,8 +222,19 @@ namespace Oraclover
             applyButton.Click += ApplyButton_Click;
             saveButton.Click += SaveButton_Click;
             importButton.Click += ImportButton_Click;
-            lightPreset.Click += (_, _) => SetPreset(ThemeProfile.CreateLight());
-            darkPreset.Click += (_, _) => SetPreset(ThemeProfile.CreateDark());
+            resetButton.Click += (_, _) => ResetToDefault();
+            themeFiles.DropDown += (_, _) => RefreshThemeFiles();
+            themeFiles.SelectionChangeCommitted += (_, _) =>
+            {
+                if (themeFiles.SelectedItem is string fileName)
+                {
+                    if (!LoadTheme(() => ThemeProfileStore.Load(
+                        Path.Combine(ThemeProfileStore.ThemeDirectoryPath, fileName))))
+                    {
+                        themeFiles.SelectedIndex = -1;
+                    }
+                }
+            };
             fontFamily.SelectedIndexChanged += (_, _) =>
             {
                 if (fontFamily.SelectedItem is string name) profile.FontFamily = name;
@@ -233,6 +248,7 @@ namespace Oraclover
 
             PopulateSettings();
             UpdatePreview();
+            RefreshThemeFiles();
         }
 
         private void PopulateSettings()
@@ -264,12 +280,56 @@ namespace Oraclover
             UpdateColorButtons();
         }
 
-        private void SetPreset(ThemeProfile preset)
+        private bool LoadTheme(Func<ThemeProfile> load)
         {
-            preset.FontFamily = profile.FontFamily;
-            preset.FontSize = profile.FontSize;
-            CopyProfile(preset, profile);
-            UpdatePreview();
+            try
+            {
+                CopyProfile(load(), profile);
+                PopulateSettings();
+                UpdatePreview();
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                System.Text.Json.JsonException or NotSupportedException)
+            {
+                AppErrorLog.Write(ex, "Loading theme file");
+                MessageBox.Show(this, $"Unable to load the theme file: {ex.Message}",
+                    "Theme Editor", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
+            }
+        }
+
+        private void ResetToDefault()
+        {
+            if (LoadTheme(ThemeProfileStore.LoadLight))
+            {
+                themeFiles.SelectedItem = themeFiles.Items.Cast<string>().FirstOrDefault(
+                    name => string.Equals(name, "Light.json", StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
+        private void RefreshThemeFiles()
+        {
+            try
+            {
+                string? selected = themeFiles.SelectedItem as string;
+                string[] files = Directory.GetFiles(ThemeProfileStore.ThemeDirectoryPath, "*.json")
+                    .Select(Path.GetFileName)
+                    .Where(name => name != null)
+                    .Select(name => name!)
+                    .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase)
+                    .ToArray();
+                themeFiles.Items.Clear();
+                themeFiles.Items.AddRange(files);
+                themeFiles.SelectedItem = selected;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                NotSupportedException)
+            {
+                AppErrorLog.Write(ex, "Listing theme files");
+                MessageBox.Show(this, $"Unable to list theme files: {ex.Message}",
+                    "Theme Editor", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         private void ColorButton_Click(object? sender, EventArgs e)
@@ -371,12 +431,25 @@ namespace Oraclover
 
         private void SaveButton_Click(object? sender, EventArgs e)
         {
+            try
+            {
+                Directory.CreateDirectory(ThemeProfileStore.ThemeDirectoryPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                NotSupportedException)
+            {
+                AppErrorLog.Write(ex, "Preparing theme folder");
+                MessageBox.Show(this, $"Unable to open the theme folder: {ex.Message}",
+                    "Theme Editor", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
             using SaveFileDialog dialog = new SaveFileDialog
             {
                 AddExtension = true,
-                DefaultExt = "oraclover-theme.json",
-                FileName = "MyTheme.oraclover-theme.json",
-                Filter = "Oraclover theme profiles (*.oraclover-theme.json)|*.oraclover-theme.json|JSON files (*.json)|*.json",
+                DefaultExt = "json",
+                FileName = "MyTheme.json",
+                InitialDirectory = ThemeProfileStore.ThemeDirectoryPath,
+                Filter = "JSON theme files (*.json)|*.json",
                 OverwritePrompt = true
             };
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
@@ -384,6 +457,7 @@ namespace Oraclover
             try
             {
                 ThemeProfileStore.Save(dialog.FileName, profile);
+                RefreshThemeFiles();
                 MessageBox.Show(
                     "Theme profile saved.",
                     "Theme Editor",
@@ -406,6 +480,7 @@ namespace Oraclover
             using OpenFileDialog dialog = new OpenFileDialog
             {
                 CheckFileExists = true,
+                InitialDirectory = ThemeProfileStore.ThemeDirectoryPath,
                 Filter = "Oraclover theme profiles (*.oraclover-theme.json;*.json)|*.oraclover-theme.json;*.json|All files (*.*)|*.*"
             };
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
@@ -416,6 +491,7 @@ namespace Oraclover
                 CopyProfile(imported, profile);
                 PopulateSettings();
                 UpdatePreview();
+                themeFiles.SelectedIndex = -1;
             }
             catch (Exception ex)
             {

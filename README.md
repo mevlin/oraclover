@@ -47,6 +47,9 @@ Built with C# and Windows Forms on .NET 10, with Oracle Managed Data Access (ODP
 - Run DDL and return a warning before execution.
 - Commit or roll back pending DML from the worksheet.
 - Receive a warning if uncommitted DML is pending when the worksheet is closed.
+- Run statements with **Ctrl+Enter**, browse up to 200 recent statements, and save favorite statements.
+- SQL execution and worksheet commit/rollback run in the background. The worksheet shows elapsed time while an operation is running.
+- History and favorites can be loaded back into the editor or removed; loading asks before replacing existing editor text.
 
 Oracle commits DDL implicitly. DDL execution should therefore be used with care.
 
@@ -81,8 +84,12 @@ To collect load timings, select the slow table and visit the **Columns**, **Cons
 
 ### Appearance and windows
 
-- The beta uses the default light theme. Theme editing and theme-profile import/export are temporarily disabled.
-- The theme editor and profile support remain in the source code and can be re-enabled later.
+- Oraclover uses the light theme by default when no saved theme exists.
+- Use **Appearance...** or the theme editor's **Theme** dropdown to choose any JSON theme in the `themes` folder, including **Light** and **Dark**. Selecting a theme loads its colors and font into the preview.
+- `themes\Light.json` and `themes\Dark.json` sit beside the executable and supply the preset colors and fonts. Keep the `themes` folder with the executable when distributing or moving it.
+- Customize colors and fonts, then choose **Save profile...** to create a JSON file in the `themes` folder. Choose it from **Theme** to load it, or use **Import profile...** for a file elsewhere. Select **Apply theme** to activate and save the current settings.
+- **Reset to default** loads the light theme's colors and font into the preview. Select **Apply theme** to save it, or **Cancel** to discard changes. To restore the original preset files after editing them, copy them from a fresh release or the project's `themes` folder.
+- The active theme is stored separately in `%APPDATA%\Oraclover\theme.json`, so existing custom settings remain available. The removed legacy preset is replaced by Light if its unmodified settings were saved.
 - Toggle **View > Monospace data grid** to use a fixed-width font for all table data cells, including character and date columns; the setting stays active while switching tables in that browser window.
 - Open a separate browser window.
 - Open and manage multiple SQL worksheets and object browsers.
@@ -111,6 +118,10 @@ Oracle Database 12c Release 1 (12.1.0.2) or later is the recommended minimum dat
 4. Keep **Require encrypted TCPS and server verification** enabled unless your Oracle listener and wallet/TLS setup have been configured for TCPS.
 5. Select **Login**.
 
+To reuse connection details, enter the username, host, port, service, and TCPS choice and select **Save**. Choose a saved connection from the list to fill those fields, or select **Delete** to remove it. Passwords are never saved and must be entered each time.
+
+Connection profiles are stored in `connections.json` beside the executable. Worksheet history and favorites are stored in `worksheet.json` in the same folder; history includes executed SQL even when execution fails. SQL may contain sensitive values, so protect these files and remove entries with the worksheet's **History** or **Favorites** controls. Moving the executable to another directory uses different files. The executable directory must be writable; storage errors are displayed and logged rather than silently ignored. Simultaneous application instances can report a file-lock error if they save at the same time.
+
 The persistent main window remains available alongside the login window and database browser windows. The login window validates and tests the connection, then opens the first database browser. Use the main window to open more browser windows, disconnect and log in again, or close Oraclover; closing the main window requires confirmation. Selecting the main window or a browser window brings it to the front of the other Oraclover windows without pinning it above unrelated applications. A failed TCPS attempt does not automatically retry over TCP; to use a listener configured for unencrypted TCP, explicitly uncheck the TCPS option and acknowledge the warning. If the required .NET 10 Desktop Runtime is missing, the Windows app host displays its runtime installation guidance before the application starts. Install the x64 Desktop Runtime from the [official .NET 10 download page](https://dotnet.microsoft.com/download/dotnet/10.0).
 
 ### Build and run from source
@@ -130,7 +141,7 @@ Requirements:
 
 ### Publish a single-file executable
 
-The project uses a framework-dependent, single-file publication for `win-x64`:
+The project uses a framework-dependent, single-file application for `win-x64`, with theme JSON files alongside it:
 
 ```powershell
 dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=false
@@ -144,6 +155,9 @@ The publish target creates:
 - `releases/Oraclover_YY.MM.DD.exe`
 - `releases/Oraclover_YY.MM.DD.exe.sha256`
 - `releases/icon.ico`
+- `releases/themes/Light.json` and `releases/themes/Dark.json`
+
+Publishing creates missing default theme files but does not overwrite existing files in `releases/themes`, preserving customizations.
 
 The executable name and window title use the build version. The version is generated from the publish date as `yy.MM.dd`. For example, a build on December 19, 2026 produces version `26.12.19` and `Oraclover_26.12.19.exe`.
 
@@ -204,6 +218,8 @@ Supported statement categories:
 | Transaction control | `COMMIT`, `ROLLBACK` | Rejected; use the worksheet buttons instead |
 
 The worksheet does not execute multiple statements or Oracle SQL scripts.
+
+While a statement or transaction is running, its worksheet remains visible but prevents further commands or closing until the operation completes. The progress indicator is indeterminate: Oracle does not provide a reliable percentage or remaining time for arbitrary SQL. Table commits also run in the background and temporarily disable that browser window. Large result sets still have to be bound and displayed by Windows Forms and can affect responsiveness.
 
 ## Project structure
 

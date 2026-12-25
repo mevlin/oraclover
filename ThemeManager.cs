@@ -6,9 +6,9 @@ namespace Oraclover
 {
     internal static class ThemeManager
     {
-        public static bool ThemeEditorEnabled { get; } = false;
+        public static bool ThemeEditorEnabled { get; } = true;
 
-        private static ThemeProfile currentProfile = ThemeProfile.CreateLight();
+        private static ThemeProfile currentProfile = ThemeProfile.CreateFallbackLight();
 
         public static event System.Action? ProfileChanged;
 
@@ -58,12 +58,12 @@ namespace Oraclover
                 grid.DefaultCellStyle.BackColor = surface;
                 grid.DefaultCellStyle.ForeColor = foreground;
                 grid.DefaultCellStyle.SelectionBackColor = accent;
-                grid.DefaultCellStyle.SelectionForeColor = foreground;
+                grid.DefaultCellStyle.SelectionForeColor = GetReadableTextColor(accent);
                 grid.DefaultCellStyle.Font = font;
                 grid.RowsDefaultCellStyle.BackColor = surface;
                 grid.RowsDefaultCellStyle.ForeColor = foreground;
                 grid.RowsDefaultCellStyle.SelectionBackColor = accent;
-                grid.RowsDefaultCellStyle.SelectionForeColor = foreground;
+                grid.RowsDefaultCellStyle.SelectionForeColor = GetReadableTextColor(accent);
                 grid.AlternatingRowsDefaultCellStyle.BackColor = alternate;
                 grid.AlternatingRowsDefaultCellStyle.ForeColor = foreground;
                 grid.ColumnHeadersDefaultCellStyle.BackColor = background;
@@ -72,6 +72,7 @@ namespace Oraclover
                 grid.RowHeadersDefaultCellStyle.BackColor = background;
                 grid.RowHeadersDefaultCellStyle.ForeColor = foreground;
                 grid.RowHeadersDefaultCellStyle.SelectionBackColor = accent;
+                grid.RowHeadersDefaultCellStyle.SelectionForeColor = GetReadableTextColor(accent);
             }
             else if (root is Button button)
             {
@@ -80,7 +81,8 @@ namespace Oraclover
                 button.BackColor = surface;
                 button.ForeColor = foreground;
                 button.FlatAppearance.BorderColor = border;
-                button.FlatAppearance.MouseOverBackColor = accent;
+                button.FlatAppearance.MouseOverBackColor = Blend(surface, foreground, 0.1);
+                button.FlatAppearance.MouseDownBackColor = Blend(surface, foreground, 0.2);
             }
             else if (root is TextBoxBase textBox)
             {
@@ -119,8 +121,7 @@ namespace Oraclover
             {
                 toolStrip.BackColor = surface;
                 toolStrip.ForeColor = foreground;
-                toolStrip.Renderer = new ToolStripProfessionalRenderer(
-                    new ThemeColorTable(profile));
+                toolStrip.Renderer = new ThemeRenderer(profile);
                 ApplyToolStripItems(toolStrip.Items, profile);
             }
 
@@ -144,11 +145,35 @@ namespace Oraclover
                 {
                     dropDownItem.DropDown.BackColor = background;
                     dropDownItem.DropDown.ForeColor = foreground;
-                    dropDownItem.DropDown.Renderer = new ToolStripProfessionalRenderer(
-                        new ThemeColorTable(profile));
+                    dropDownItem.DropDown.Renderer = new ThemeRenderer(profile);
                     ApplyToolStripItems(dropDownItem.DropDownItems, profile);
                 }
             }
+        }
+
+        internal static Color GetReadableTextColor(Color background)
+        {
+            static double Linearize(byte value)
+            {
+                double component = value / 255.0;
+                return component <= 0.04045
+                    ? component / 12.92
+                    : Math.Pow((component + 0.055) / 1.055, 2.4);
+            }
+
+            double luminance = 0.2126 * Linearize(background.R) +
+                0.7152 * Linearize(background.G) + 0.0722 * Linearize(background.B);
+            double contrastWithBlack = (luminance + 0.05) / 0.05;
+            double contrastWithWhite = 1.05 / (luminance + 0.05);
+            return contrastWithBlack >= contrastWithWhite ? Color.Black : Color.White;
+        }
+
+        private static Color Blend(Color background, Color foreground, double amount)
+        {
+            return Color.FromArgb(
+                (int)Math.Round(background.R + (foreground.R - background.R) * amount),
+                (int)Math.Round(background.G + (foreground.G - background.G) * amount),
+                (int)Math.Round(background.B + (foreground.B - background.B) * amount));
         }
 
         private static void ApplyNativeTheme(Control control, ThemeProfile profile)
@@ -186,6 +211,26 @@ namespace Oraclover
                 Convert.ToInt32(value.Substring(5, 2), 16));
         }
 
+        private sealed class ThemeRenderer : ToolStripProfessionalRenderer
+        {
+            private readonly ThemeProfile profile;
+
+            public ThemeRenderer(ThemeProfile profile)
+                : base(new ThemeColorTable(profile))
+            {
+                this.profile = profile;
+            }
+
+            protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+            {
+                if (e.Item.Enabled && e.Item.Selected)
+                {
+                    e.TextColor = GetReadableTextColor(ParseColor(profile.Accent));
+                }
+                base.OnRenderItemText(e);
+            }
+        }
+
         private sealed class ThemeColorTable : ProfessionalColorTable
         {
             private readonly ThemeProfile profile;
@@ -200,6 +245,22 @@ namespace Oraclover
             public override Color MenuItemBorder =>
                 ParseColor(profile.Border);
             public override Color MenuItemSelected =>
+                ParseColor(profile.Accent);
+            public override Color ButtonSelectedBorder =>
+                ParseColor(profile.Border);
+            public override Color ButtonSelectedGradientBegin =>
+                ParseColor(profile.Accent);
+            public override Color ButtonSelectedGradientMiddle =>
+                ParseColor(profile.Accent);
+            public override Color ButtonSelectedGradientEnd =>
+                ParseColor(profile.Accent);
+            public override Color ButtonPressedBorder =>
+                ParseColor(profile.Border);
+            public override Color ButtonPressedGradientBegin =>
+                ParseColor(profile.Accent);
+            public override Color ButtonPressedGradientMiddle =>
+                ParseColor(profile.Accent);
+            public override Color ButtonPressedGradientEnd =>
                 ParseColor(profile.Accent);
             public override Color ToolStripBorder =>
                 ParseColor(profile.Border);

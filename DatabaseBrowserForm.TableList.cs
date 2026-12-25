@@ -34,7 +34,8 @@ namespace Oraclover
                     },
                     result => $"{result.Count:N0} tables"));
 
-                if (IsDisposed || Disposing || requestVersion != tableListRequestVersion)
+                if (IsDisposed || Disposing || committingTableChanges ||
+                    requestVersion != tableListRequestVersion)
                 {
                     return;
                 }
