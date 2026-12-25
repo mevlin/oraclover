@@ -3,7 +3,7 @@ bin/
 obj/
 
 # Local releases folder (optional: uncomment if you don't want binaries in git)
-releases/
+.releases/
 
 # User-specific settings & IDE files
 .vscode/
