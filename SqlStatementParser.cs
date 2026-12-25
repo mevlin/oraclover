@@ -20,12 +20,19 @@ internal static class SqlStatementParser
             throw new InvalidOperationException("Enter a SQL statement first.");
         }
 
-        if (statement.EndsWith(";", StringComparison.Ordinal))
+        int semicolon = FindTopLevelSemicolon(statement);
+        if (semicolon < 0)
         {
-            statement = statement.Substring(0, statement.Length - 1).TrimEnd();
+            return statement;
         }
 
-        return statement;
+        if (!ContainsOnlyWhitespaceOrSqlComments(statement.Substring(semicolon + 1)))
+        {
+            throw new InvalidOperationException(
+                "Run one SQL statement at a time. Separate statements with Commit or Rollback where required.");
+        }
+
+        return statement.Substring(0, semicolon).TrimEnd();
     }
 
     public static SqlStatementKind Classify(string statement)
@@ -42,6 +49,129 @@ internal static class SqlStatementParser
             _ => throw new InvalidOperationException(
                 $"The statement type '{keyword}' is not supported by this worksheet.")
         };
+    }
+
+    private static int FindTopLevelSemicolon(string statement)
+    {
+        bool inSingleQuote = false;
+        bool inDoubleQuote = false;
+
+        for (int index = 0; index < statement.Length; index++)
+        {
+            char current = statement[index];
+
+            if (inSingleQuote)
+            {
+                if (current == '\'' )
+                {
+                    if (index + 1 < statement.Length && statement[index + 1] == '\'')
+                    {
+                        index++;
+                    }
+                    else
+                    {
+                        inSingleQuote = false;
+                    }
+                }
+                continue;
+            }
+
+            if (inDoubleQuote)
+            {
+                if (current == '"')
+                {
+                    if (index + 1 < statement.Length && statement[index + 1] == '"')
+                    {
+                        index++;
+                    }
+                    else
+                    {
+                        inDoubleQuote = false;
+                    }
+                }
+                continue;
+            }
+
+            if (current == '-' && index + 1 < statement.Length &&
+                statement[index + 1] == '-')
+            {
+                index += 2;
+                while (index < statement.Length && statement[index] != '\n')
+                {
+                    index++;
+                }
+                continue;
+            }
+
+            if (current == '/' && index + 1 < statement.Length &&
+                statement[index + 1] == '*')
+            {
+                int endComment = statement.IndexOf("*/", index + 2, StringComparison.Ordinal);
+                if (endComment < 0)
+                {
+                    return -1;
+                }
+                index = endComment + 1;
+                continue;
+            }
+
+            if (current == '\'')
+            {
+                inSingleQuote = true;
+            }
+            else if (current == '"')
+            {
+                inDoubleQuote = true;
+            }
+            else if (current == ';')
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+
+    private static bool ContainsOnlyWhitespaceOrSqlComments(string text)
+    {
+        int index = 0;
+        while (index < text.Length)
+        {
+            while (index < text.Length && char.IsWhiteSpace(text[index]))
+            {
+                index++;
+            }
+
+            if (index >= text.Length)
+            {
+                return true;
+            }
+
+            if (index + 1 < text.Length && text[index] == '-' && text[index + 1] == '-')
+            {
+                index += 2;
+                while (index < text.Length && text[index] != '\n')
+                {
+                    index++;
+                }
+                continue;
+            }
+
+            if (index + 1 < text.Length && text[index] == '/' && text[index + 1] == '*')
+            {
+                int endComment = text.IndexOf("*/", index + 2, StringComparison.Ordinal);
+                if (endComment < 0)
+                {
+                    return false;
+                }
+                index = endComment + 2;
+                continue;
+            }
+
+            return false;
+        }
+
+        return true;
     }
 
     private static string GetFirstKeyword(string statement)

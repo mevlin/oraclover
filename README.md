@@ -53,6 +53,16 @@ Built with C# and Windows Forms on .NET 10, with Oracle Managed Data Access (ODP
 
 Oracle commits DDL implicitly. DDL execution should therefore be used with care.
 
+## Development
+
+From the repository root:
+
+```powershell
+dotnet restore
+dotnet test .\Oraclover.slnx -c Release
+dotnet publish .\Oraclover\Oraclover.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=false
+```
+
 ### Database objects
 
 The read-only Database Objects browser lists objects owned by the current Oracle user and filters them by type.
