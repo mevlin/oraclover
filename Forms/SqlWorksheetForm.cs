@@ -13,7 +13,7 @@ namespace Oraclover
     public sealed class SqlWorksheetForm : Form
     {
         private readonly WorksheetExecutor executor;
-        private readonly TextBox sqlEditor;
+        private readonly SqlEditor sqlEditor;
         private readonly DataGridView resultsGrid;
         private readonly Label statusLabel;
         private readonly Button runButton;
@@ -39,17 +39,20 @@ namespace Oraclover
             FormBorderStyle = FormBorderStyle.Sizable;
             MaximizeBox = true;
 
-            sqlEditor = new TextBox
+            sqlEditor = new SqlEditor
             {
-                AcceptsReturn = true,
-                AcceptsTab = true,
                 Dock = DockStyle.Fill,
                 Font = new Font("Consolas", 10F),
-                Multiline = true,
-                PlaceholderText = "Enter one Oracle SQL statement...",
-                ScrollBars = ScrollBars.Both,
-                WordWrap = false
             };
+            Label editorLabel = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 22,
+                Text = "Enter one Oracle SQL statement (Ctrl+Enter to run):"
+            };
+            Panel editorPanel = new Panel { Dock = DockStyle.Fill };
+            editorPanel.Controls.Add(sqlEditor);
+            editorPanel.Controls.Add(editorLabel);
 
             runButton = new Button
             {
@@ -129,7 +132,7 @@ namespace Oraclover
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42F));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 28F));
-            layout.Controls.Add(sqlEditor, 0, 0);
+            layout.Controls.Add(editorPanel, 0, 0);
             layout.Controls.Add(commands, 0, 1);
             layout.Controls.Add(resultsGrid, 0, 2);
             layout.Controls.Add(statusLabel, 0, 3);

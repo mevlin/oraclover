@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
-using System.IO;
 using System.Text;
 using System.Windows.Forms;
 
@@ -78,8 +77,7 @@ namespace Oraclover
                 List<DataGridViewColumn> columns =
                     CsvGridExporter.GetColumns(gridRows, currentRowIdColumnName);
 
-                using StreamWriter writer = new StreamWriter(dialog.FileName, false, new UTF8Encoding(true));
-                CsvGridExporter.Write(writer, gridRows, columns);
+                CsvGridExporter.WriteToFile(dialog.FileName, gridRows, columns);
             }
             catch (Exception ex)
             {

@@ -20,7 +20,7 @@ Built with C# and Windows Forms on .NET 10, with Oracle Managed Data Access (ODP
 - Apply a custom Oracle `WHERE` condition and `ORDER BY` before the 500-row limit.
 - Sort by clicking a column header; the browser reloads the first 500 rows in that order.
 - Refresh the current table while optionally preserving filters.
-- Export the visible data to CSV.
+- Export the visible data to CSV. Existing files are replaced only after the export finishes successfully.
 - Open more than one browser window for the same connection.
 - Use the persistent **Oraclover Main Window** to open browser windows, disconnect all browser windows and log in to another database, or close the application. Closing the main window asks for confirmation.
 - Check the database connection every five seconds and retry when connectivity is lost.
@@ -36,12 +36,14 @@ Built with C# and Windows Forms on .NET 10, with Oracle Managed Data Access (ODP
 - Tables without primary keys can use an explicit ROWID-based editing mode.
 - In an editable table, right-click a BLOB and choose **Open cell contents...** to edit its text or Base64 contents, or import a file. Select **Stage changes**, then use **Commit** to write the BLOB; **Rollback** discards staged BLOB changes.
 - Before the application moves to another table or closes, it warns when staged changes have not been committed.
+- An invalid cell still being edited also triggers the discard warning when switching tables or closing.
 
 > Editing and transaction actions directly affect the database. Always verify the selected table and the intended changes before committing.
 
 ### SQL worksheet
 
 - Run one Oracle SQL statement at a time.
+- Highlight SQL keywords, string literals, and comments in the worksheet editor.
 - Query data with `SELECT` and `WITH` statements.
 - Run DML such as `INSERT`, `UPDATE`, `DELETE`, and `MERGE`.
 - Run DDL and return a warning before execution.

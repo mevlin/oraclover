@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Windows.Forms;
 
 namespace Oraclover;
@@ -37,6 +38,36 @@ internal static class CsvGridExporter
                 values.Add(CsvValue.Escape(row.Cells[column.Index].Value));
             }
             writer.WriteLine(string.Join(",", values));
+        }
+    }
+
+    public static void WriteToFile(
+        string path,
+        DataGridView grid,
+        List<DataGridViewColumn> columns)
+    {
+        string fullPath = Path.GetFullPath(path);
+        string directory = Path.GetDirectoryName(fullPath)!;
+        string temporaryPath = Path.Combine(directory, $".oraclover-{Guid.NewGuid():N}.tmp");
+        bool temporaryFileCreated = false;
+        try
+        {
+            using (FileStream stream = new FileStream(
+                temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                temporaryFileCreated = true;
+                using StreamWriter writer = new StreamWriter(stream, new UTF8Encoding(true));
+                Write(writer, grid, columns);
+            }
+
+            if (File.Exists(fullPath))
+                File.Replace(temporaryPath, fullPath, null);
+            else
+                File.Move(temporaryPath, fullPath);
+        }
+        finally
+        {
+            if (temporaryFileCreated && File.Exists(temporaryPath)) File.Delete(temporaryPath);
         }
     }
 }

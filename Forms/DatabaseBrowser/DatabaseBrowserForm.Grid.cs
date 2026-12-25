@@ -154,10 +154,10 @@ namespace Oraclover
             }
         }
 
-        private bool HasStagedChanges()
+        internal bool HasStagedChanges()
         {
-            gridRows.EndEdit();
-            return HasTableChanges() ||
+            return !gridRows.EndEdit() ||
+                HasTableChanges() ||
                 pendingBlobEdits.Count > 0;
         }
 
