@@ -140,7 +140,8 @@ namespace Oraclover
             lock (Sync)
             {
                 using FileStream fileLock = new FileStream(
-                    path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                    path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None,
+                    bufferSize: 1, options: FileOptions.DeleteOnClose);
                 T data = Read<T>(path) ?? create();
                 change(data);
                 string temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
