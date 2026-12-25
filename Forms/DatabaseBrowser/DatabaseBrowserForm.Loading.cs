@@ -343,7 +343,7 @@ namespace Oraclover
             }
         }
 
-        private static async Task<(int FetchedRows, bool HasMoreRows)> ReadTableRowsAsync(
+        internal static async Task<(int FetchedRows, bool HasMoreRows)> ReadTableRowsAsync(
             DbDataReader reader,
             DataTable table,
             bool loadAllRows,

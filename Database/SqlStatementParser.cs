@@ -96,7 +96,7 @@ internal static class SqlStatementParser
                 statement[index + 1] == '-')
             {
                 index += 2;
-                while (index < statement.Length && statement[index] != '\n')
+                while (index < statement.Length && statement[index] is not '\r' and not '\n')
                 {
                     index++;
                 }
@@ -175,7 +175,7 @@ internal static class SqlStatementParser
             if (index + 1 < text.Length && text[index] == '-' && text[index + 1] == '-')
             {
                 index += 2;
-                while (index < text.Length && text[index] != '\n')
+                while (index < text.Length && text[index] is not '\r' and not '\n')
                 {
                     index++;
                 }
@@ -209,7 +209,7 @@ internal static class SqlStatementParser
             if (index + 1 < statement.Length && statement[index] == '-' && statement[index + 1] == '-')
             {
                 index += 2;
-                while (index < statement.Length && statement[index] != '\n') index++;
+                while (index < statement.Length && statement[index] is not '\r' and not '\n') index++;
                 continue;
             }
 

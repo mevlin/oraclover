@@ -72,7 +72,7 @@ namespace Oraclover
         {
             public override string ToString() => DisplayName;
         }
-        private sealed record RowLocator(
+        internal sealed record RowLocator(
             List<string> WhereClauses,
             List<OracleParameter> Parameters);
         private sealed record PendingBlobEdit(

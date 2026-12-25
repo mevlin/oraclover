@@ -63,6 +63,16 @@ dotnet test .\Oraclover.slnx -c Release
 dotnet publish .\Oraclover\Oraclover.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=false
 ```
 
+The Oracle integration test is skipped unless `ORACLOVER_TEST_CONNECTION_STRING` is set
+in the test process environment. Set it to an ODP.NET connection string for a disposable
+test database, then run `dotnet test .\Oraclover.slnx -c Release` from the repository root.
+By default, the tests execute synthetic `SELECT` statements from `DUAL` and a
+table-metadata count; they do not read user table contents or modify data.
+To also test edits and transactions, explicitly set
+`ORACLOVER_TEST_ALLOW_SCHEMA_CHANGES=1` in the test process environment. This creates
+and drops a uniquely named scratch table with synthetic data; use a test schema.
+Keep credentials out of source files and shared logs.
+
 ### Database objects
 
 The read-only Database Objects browser lists objects owned by the current Oracle user and filters them by type.

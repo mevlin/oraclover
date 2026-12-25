@@ -130,7 +130,7 @@ namespace Oraclover
             }
         }
 
-        private static void UpdateRow(
+        internal static void UpdateRow(
             OracleConnection connection,
             OracleTransaction transaction,
             string tableName,
@@ -209,7 +209,7 @@ namespace Oraclover
             }
         }
 
-        private static void InsertRow(
+        internal static void InsertRow(
             OracleConnection connection,
             OracleTransaction transaction,
             string tableName,
@@ -259,7 +259,7 @@ namespace Oraclover
             }
         }
 
-        private static void DeleteRow(
+        internal static void DeleteRow(
             OracleConnection connection,
             OracleTransaction transaction,
             string tableName,
@@ -281,7 +281,7 @@ namespace Oraclover
             }
         }
 
-        private static void UpdateBlob(
+        internal static void UpdateBlob(
             OracleConnection connection,
             OracleTransaction transaction,
             string tableName,
