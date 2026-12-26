@@ -4,6 +4,10 @@ Oraclover is a Windows desktop database browser for Oracle Database. It provides
 
 Built with C# and Windows Forms on .NET 10, with Oracle Managed Data Access (ODP.NET Core).
 
+## AI disclosure
+
+Oraclover was developed mostly with AI assistance using GitHub Copilot. I do not claim that I wrote the code myself.
+
 ## Features
 
 ### Database browsing
