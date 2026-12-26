@@ -90,7 +90,8 @@ namespace Oraclover
             FlowLayoutPanel commands = new FlowLayoutPanel
             {
                 AutoSize = false,
-                Dock = DockStyle.Fill,
+                Dock = DockStyle.Top,
+                Height = 42,
                 FlowDirection = FlowDirection.LeftToRight,
                 Padding = new Padding(4),
                 WrapContents = false
@@ -126,16 +127,25 @@ namespace Oraclover
             {
                 ColumnCount = 1,
                 Dock = DockStyle.Fill,
-                RowCount = 4
+                RowCount = 2
             };
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 190F));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42F));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 28F));
-            layout.Controls.Add(editorPanel, 0, 0);
-            layout.Controls.Add(commands, 0, 1);
-            layout.Controls.Add(resultsGrid, 0, 2);
-            layout.Controls.Add(statusLabel, 0, 3);
+            SplitContainer editorSplit = new SplitContainer
+            {
+                Dock = DockStyle.Fill,
+                Orientation = Orientation.Horizontal,
+                Size = new Size(1050, 690),
+                Panel1MinSize = 80,
+                Panel2MinSize = 100,
+                SplitterWidth = 6,
+                SplitterDistance = 190
+            };
+            editorSplit.Panel1.Controls.Add(editorPanel);
+            editorSplit.Panel2.Controls.Add(resultsGrid);
+            editorSplit.Panel2.Controls.Add(commands);
+            layout.Controls.Add(editorSplit, 0, 0);
+            layout.Controls.Add(statusLabel, 0, 1);
             Controls.Add(layout);
 
             runButton.Click += RunButton_Click;

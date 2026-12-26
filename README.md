@@ -61,6 +61,7 @@ Built with C# and Windows Forms on .NET 10, with Oracle Managed Data Access (ODP
 
 - Run one Oracle SQL statement at a time.
 - Highlight SQL keywords, string literals, and comments in the worksheet editor.
+- Drag the divider below the SQL editor to resize it relative to the results.
 - Query data with `SELECT` and `WITH` statements.
 - Run DML such as `INSERT`, `UPDATE`, `DELETE`, and `MERGE`.
 - Run DDL and return a warning before execution.

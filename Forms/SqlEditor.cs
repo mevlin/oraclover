@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -20,6 +22,13 @@ internal sealed class SqlEditor : RichTextBox
         new System.Windows.Forms.Timer { Interval = 150 };
     private bool highlightingAvailable = true;
     private bool composingText;
+    private bool applyingHighlight;
+    private string? highlightedText;
+    private List<SqlHighlightSpan>? highlightedSpans;
+    private string? pendingText;
+    private List<SqlHighlightSpan>? pendingSpans;
+    private List<SqlHighlightChange>? pendingChanges;
+    private int pendingIndex;
 
     public SqlEditor()
     {
@@ -35,7 +44,13 @@ internal sealed class SqlEditor : RichTextBox
             highlightTimer.Stop();
             try
             {
-                HighlightNow();
+                if (pendingChanges == null) PrepareHighlight();
+                ApplyHighlightBatch(TimeSpan.FromMilliseconds(12));
+                if (pendingChanges != null)
+                {
+                    highlightTimer.Interval = 15;
+                    highlightTimer.Start();
+                }
             }
             catch (Exception ex) when (ex is COMException or InvalidOperationException or InvalidCastException)
             {
@@ -50,24 +65,33 @@ internal sealed class SqlEditor : RichTextBox
     protected override void OnTextChanged(EventArgs e)
     {
         base.OnTextChanged(e);
-        ScheduleHighlight();
+        if (!applyingHighlight) ScheduleHighlight();
     }
 
     protected override void OnBackColorChanged(EventArgs e)
     {
         base.OnBackColorChanged(e);
-        ScheduleHighlight();
+        if (!applyingHighlight)
+        {
+            InvalidateHighlight();
+            ScheduleHighlight();
+        }
     }
 
     protected override void OnForeColorChanged(EventArgs e)
     {
         base.OnForeColorChanged(e);
-        ScheduleHighlight();
+        if (!applyingHighlight)
+        {
+            InvalidateHighlight();
+            ScheduleHighlight();
+        }
     }
 
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        InvalidateHighlight();
         ScheduleHighlight();
     }
 
@@ -77,6 +101,7 @@ internal sealed class SqlEditor : RichTextBox
         {
             composingText = true;
             highlightTimer.Stop();
+            CancelPendingHighlight();
         }
         if (m.Msg == WmPaste)
         {
@@ -100,16 +125,58 @@ internal sealed class SqlEditor : RichTextBox
     private void ScheduleHighlight()
     {
         if (!highlightingAvailable || composingText || !IsHandleCreated || IsDisposed) return;
+        CancelPendingHighlight();
         highlightTimer.Stop();
+        highlightTimer.Interval = 150;
         highlightTimer.Start();
     }
 
     internal void HighlightNow()
     {
         if (!IsHandleCreated || IsDisposed) return;
+        highlightTimer.Stop();
+        CancelPendingHighlight();
+        PrepareHighlight();
+        ApplyHighlightBatch(Timeout.InfiniteTimeSpan);
+    }
 
-        string text = Text;
-        var spans = SqlSyntaxHighlighter.GetSpans(text);
+    private void InvalidateHighlight()
+    {
+        highlightedText = null;
+        highlightedSpans = null;
+        CancelPendingHighlight();
+    }
+
+    private void CancelPendingHighlight()
+    {
+        if (pendingChanges != null)
+        {
+            highlightedText = null;
+            highlightedSpans = null;
+        }
+        pendingText = null;
+        pendingSpans = null;
+        pendingChanges = null;
+        pendingIndex = 0;
+    }
+
+    private void PrepareHighlight()
+    {
+        pendingText = Text;
+        pendingSpans = SqlSyntaxHighlighter.GetSpans(pendingText);
+        pendingChanges = SqlSyntaxHighlighter.GetChanges(
+            highlightedText, highlightedSpans, pendingText, pendingSpans);
+        pendingIndex = 0;
+    }
+
+    private void ApplyHighlightBatch(TimeSpan timeBudget)
+    {
+        if (pendingChanges == null || pendingText == null || pendingSpans == null) return;
+        if (pendingChanges.Count == 0)
+        {
+            CompleteHighlight();
+            return;
+        }
         int selectionStart = SelectionStart;
         int selectionLength = SelectionLength;
         Point scrollPosition = default;
@@ -123,6 +190,7 @@ internal sealed class SqlEditor : RichTextBox
         object? documentObject = null;
         bool undoSuspended = false;
         bool redrawSuspended = false;
+        applyingHighlight = true;
         try
         {
             documentObject = Marshal.GetObjectForIUnknown(ole);
@@ -135,22 +203,25 @@ internal sealed class SqlEditor : RichTextBox
                 redrawSuspended = true;
             }
 
-            SelectAll();
-            SelectionColor = ForeColor;
             bool dark = BackColor.GetBrightness() < 0.5F;
             Color keyword = EnsureContrast(dark ? Color.FromArgb(86, 156, 214) : Color.FromArgb(0, 70, 160));
             Color literal = EnsureContrast(dark ? Color.FromArgb(206, 145, 120) : Color.FromArgb(163, 21, 21));
             Color comment = EnsureContrast(dark ? Color.FromArgb(106, 153, 85) : Color.FromArgb(0, 110, 0));
-            foreach (SqlHighlightSpan span in spans)
+            Stopwatch elapsed = Stopwatch.StartNew();
+            do
             {
-                Select(span.Start, span.Length);
-                SelectionColor = span.Kind switch
+                SqlHighlightChange change = pendingChanges[pendingIndex++];
+                Select(change.Start, change.Length);
+                SelectionColor = change.Kind switch
                 {
                     SqlHighlightKind.Keyword => keyword,
                     SqlHighlightKind.String => literal,
-                    _ => comment
+                    SqlHighlightKind.Comment => comment,
+                    _ => ForeColor
                 };
             }
+            while (pendingIndex < pendingChanges.Count &&
+                   (timeBudget == Timeout.InfiniteTimeSpan || elapsed.Elapsed < timeBudget));
         }
         finally
         {
@@ -179,11 +250,23 @@ internal sealed class SqlEditor : RichTextBox
                     }
                     finally
                     {
-                        Marshal.Release(ole);
+                        try { Marshal.Release(ole); }
+                        finally { applyingHighlight = false; }
                     }
                 }
             }
         }
+        if (pendingIndex == pendingChanges.Count) CompleteHighlight();
+    }
+
+    private void CompleteHighlight()
+    {
+        highlightedText = pendingText;
+        highlightedSpans = pendingSpans;
+        pendingText = null;
+        pendingSpans = null;
+        pendingChanges = null;
+        pendingIndex = 0;
     }
 
     private Color EnsureContrast(Color color)

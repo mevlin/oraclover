@@ -11,6 +11,7 @@ internal enum SqlHighlightKind
 }
 
 internal readonly record struct SqlHighlightSpan(int Start, int Length, SqlHighlightKind Kind);
+internal readonly record struct SqlHighlightChange(int Start, int Length, SqlHighlightKind? Kind);
 
 internal static class SqlSyntaxHighlighter
 {
@@ -33,6 +34,7 @@ internal static class SqlSyntaxHighlighter
     internal static List<SqlHighlightSpan> GetSpans(string sql)
     {
         List<SqlHighlightSpan> spans = new List<SqlHighlightSpan>();
+        var keywords = Keywords.GetAlternateLookup<ReadOnlySpan<char>>();
         int i = 0;
         while (i < sql.Length)
         {
@@ -82,7 +84,7 @@ internal static class SqlSyntaxHighlighter
             else if (IsIdentifierCharacter(sql[i]))
             {
                 while (i < sql.Length && IsIdentifierCharacter(sql[i])) i++;
-                if (Keywords.Contains(sql.Substring(start, i - start)))
+                if (keywords.Contains(sql.AsSpan(start, i - start)))
                     spans.Add(new SqlHighlightSpan(start, i - start, SqlHighlightKind.Keyword));
             }
             else
@@ -91,6 +93,89 @@ internal static class SqlSyntaxHighlighter
             }
         }
         return spans;
+    }
+
+    internal static List<SqlHighlightChange> GetChanges(
+        string? previousText, List<SqlHighlightSpan>? previousSpans,
+        string text, List<SqlHighlightSpan> spans)
+    {
+        int prefix = 0;
+        int suffix = 0;
+        if (previousText != null && previousSpans != null)
+        {
+            while (prefix < previousText.Length && prefix < text.Length &&
+                   previousText[prefix] == text[prefix]) prefix++;
+            while (suffix < previousText.Length - prefix && suffix < text.Length - prefix &&
+                   previousText[previousText.Length - suffix - 1] == text[text.Length - suffix - 1]) suffix++;
+        }
+
+        int changedEnd = text.Length - suffix;
+        List<SqlHighlightSpan> oldSpans = new List<SqlHighlightSpan>();
+        if (previousText != null && previousSpans != null)
+        {
+            int oldSuffixStart = previousText.Length - suffix;
+            int shift = text.Length - previousText.Length;
+            foreach (SqlHighlightSpan span in previousSpans)
+            {
+                int end = span.Start + span.Length;
+                if (span.Start < prefix)
+                {
+                    int prefixEnd = Math.Min(end, prefix);
+                    oldSpans.Add(new SqlHighlightSpan(span.Start, prefixEnd - span.Start, span.Kind));
+                }
+                if (end > oldSuffixStart)
+                {
+                    int start = Math.Max(span.Start, oldSuffixStart);
+                    oldSpans.Add(new SqlHighlightSpan(start + shift, end - start, span.Kind));
+                }
+            }
+        }
+
+        List<SqlHighlightChange> changes = new List<SqlHighlightChange>();
+        int oldIndex = 0, newIndex = 0, position = 0;
+        while (position < text.Length)
+        {
+            SqlHighlightKind? oldKind = KindAt(oldSpans, ref oldIndex, position, text.Length, out int oldEnd);
+            SqlHighlightKind? newKind = KindAt(spans, ref newIndex, position, text.Length, out int newEnd);
+            int end = Math.Min(oldEnd, newEnd);
+            if (position < prefix) end = Math.Min(end, prefix);
+            else if (position < changedEnd) end = Math.Min(end, changedEnd);
+            bool changedText = position >= prefix && position < changedEnd;
+            if (changedText || oldKind != newKind)
+            {
+                if (changes.Count > 0 && changes[^1].Kind == newKind &&
+                    changes[^1].Start + changes[^1].Length == position)
+                {
+                    SqlHighlightChange last = changes[^1];
+                    changes[^1] = last with { Length = end - last.Start };
+                }
+                else
+                {
+                    changes.Add(new SqlHighlightChange(position, end - position, newKind));
+                }
+            }
+            position = end;
+        }
+        return changes;
+    }
+
+    private static SqlHighlightKind? KindAt(
+        List<SqlHighlightSpan> spans, ref int index, int position, int textLength, out int end)
+    {
+        while (index < spans.Count && spans[index].Start + spans[index].Length <= position) index++;
+        if (index >= spans.Count)
+        {
+            end = textLength;
+            return null;
+        }
+        SqlHighlightSpan span = spans[index];
+        if (position < span.Start)
+        {
+            end = span.Start;
+            return null;
+        }
+        end = span.Start + span.Length;
+        return span.Kind;
     }
 
     private static bool IsIdentifierCharacter(char value) =>
