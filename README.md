@@ -1,16 +1,19 @@
 # Oraclover
 
-Oraclover is a Windows desktop database browser for Oracle Database. It provides a straightforward interface for exploring a user's tables and objects, inspecting schemas, filtering data, running Oracle SQL, and diagnosing common database issues.
+Browse Oracle schemas and table data, run SQL, stage edits, and export results to CSV with this Windows desktop client.
 
 Built with C# and Windows Forms on .NET 10, with Oracle Managed Data Access (ODP.NET Core).
 
-## AI disclosure
+**AI disclosure:** Oraclover was developed mostly with AI assistance using GitHub Copilot. I do not claim that I wrote the code myself.
 
-Oraclover was developed mostly with AI assistance using GitHub Copilot. I do not claim that I wrote the code myself.
+**Download:** [Latest GitHub release](https://github.com/mevlin/oraclover/releases/latest) · Extract the ZIP and run `Oraclover.exe` (requires the .NET 10 Desktop Runtime, x64).
+
+**Quick links:** [Features](#features) · [Getting started](#getting-started) · [Requirements](#requirements) · [Troubleshooting](#troubleshooting)
 
 ## Features
 
-### Database browsing
+<details>
+<summary>Database browsing</summary>
 
 - Browse all tables owned by the connected Oracle user.
 - Show an estimated row count and allocated table/LOB data size beside each table name. Row counts come from Oracle statistics and may be stale or unavailable; indexes are not included in the size.
@@ -29,7 +32,10 @@ Oraclover was developed mostly with AI assistance using GitHub Copilot. I do not
 - Use the persistent **Oraclover Main Window** to open browser windows, disconnect all browser windows and log in to another database, or close the application. Closing the main window asks for confirmation.
 - Check the database connection every five seconds and retry when connectivity is lost.
 
-### Data editing
+</details>
+
+<details>
+<summary>Data editing</summary>
 
 - Stage cell edits directly in the data grid.
 - Changed cells are marked with a faint yellow background until committed or rolled back.
@@ -44,7 +50,10 @@ Oraclover was developed mostly with AI assistance using GitHub Copilot. I do not
 
 > Editing and transaction actions directly affect the database. Always verify the selected table and the intended changes before committing.
 
-### SQL worksheet
+</details>
+
+<details>
+<summary>SQL worksheet</summary>
 
 - Run one Oracle SQL statement at a time.
 - Highlight SQL keywords, string literals, and comments in the worksheet editor.
@@ -59,27 +68,10 @@ Oraclover was developed mostly with AI assistance using GitHub Copilot. I do not
 
 Oracle commits DDL implicitly. DDL execution should therefore be used with care.
 
-## Development
+</details>
 
-From the repository root:
-
-```powershell
-dotnet restore
-dotnet test .\Oraclover.slnx -c Release
-dotnet publish .\Oraclover\Oraclover.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=false
-```
-
-The Oracle integration test is skipped unless `ORACLOVER_TEST_CONNECTION_STRING` is set
-in the test process environment. Set it to an ODP.NET connection string for a disposable
-test database, then run `dotnet test .\Oraclover.slnx -c Release` from the repository root.
-By default, the tests execute synthetic `SELECT` statements from `DUAL` and a
-table-metadata count; they do not read user table contents or modify data.
-To also test edits and transactions, explicitly set
-`ORACLOVER_TEST_ALLOW_SCHEMA_CHANGES=1` in the test process environment. This creates
-and drops a uniquely named scratch table with synthetic data; use a test schema.
-Keep credentials out of source files and shared logs.
-
-### Database objects
+<details>
+<summary>Database objects</summary>
 
 The read-only Database Objects browser lists objects owned by the current Oracle user and filters them by type.
 
@@ -96,7 +88,10 @@ It can display definitions for:
 
 For other object types, the window shows metadata only.
 
-### Diagnostics
+</details>
+
+<details>
+<summary>Diagnostics</summary>
 
 The **Diagnostics** menu includes:
 
@@ -108,7 +103,10 @@ The **Diagnostics** menu includes:
 
 To collect load timings, select the slow table and visit the **Columns**, **Constraints**, **Triggers**, **Indexes**, and **Details** tabs that are slow; metadata tabs load the first time they are opened for a table. Then select **Diagnostics > Copy Load Timing Report** and paste the report into your support message. The report shows the slowest recent operations first, with elapsed milliseconds and row/column counts where available. It includes table names to identify the affected object, but does not include credentials, connection strings, SQL text, or filters.
 
-### Appearance and windows
+</details>
+
+<details>
+<summary>Appearance and windows</summary>
 
 - Oraclover uses the light theme by default when no saved theme exists.
 - Use **Appearance...** or the theme editor's **Theme** dropdown to choose any JSON theme in the `themes` folder, including **Light** and **Dark**. Selecting a theme loads its colors and font into the preview.
@@ -119,6 +117,8 @@ To collect load timings, select the slow table and visit the **Columns**, **Cons
 - Toggle **View > Monospace data grid** to use a fixed-width font for all table data cells, including character and date columns; the setting stays active while switching tables in that browser window.
 - Open a separate browser window.
 - Open and manage multiple SQL worksheets and object browsers.
+
+</details>
 
 ## Requirements
 
@@ -275,6 +275,16 @@ While a statement or transaction is running, its worksheet remains visible but p
 ## Dependencies
 
 - `Oracle.ManagedDataAccess.Core` 23.26.401
+
+## Development
+
+See [Build and run from source](#build-and-run-from-source) for setup instructions. Run tests from the repository root with:
+
+```powershell
+dotnet test .\Oraclover.slnx -c Release
+```
+
+The Oracle integration tests are skipped unless `ORACLOVER_TEST_CONNECTION_STRING` is set in the test process environment. Use an ODP.NET connection string for a disposable test database. By default, tests run synthetic `SELECT` statements from `DUAL` and a table-metadata count; they do not read user table contents or modify data. To test edits and transactions, explicitly set `ORACLOVER_TEST_ALLOW_SCHEMA_CHANGES=1`; this creates and drops a uniquely named scratch table, so use a test schema. Keep credentials out of source files and shared logs.
 
 ## Troubleshooting
 
