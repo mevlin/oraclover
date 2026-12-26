@@ -129,8 +129,8 @@ Oracle Database 12c Release 1 (12.1.0.2) or later is the recommended minimum dat
 
 ### Run a release
 
-1. Download the dated `Oraclover_YY.MM.DD[.build].exe` from the `releases` folder or the project's Releases section. The optional build suffix distinguishes multiple builds made on the same day.
-2. Run the executable on Windows.
+1. Download the versioned `Oraclover_YY.MM.DD_win-x64.zip` from the project's Releases section, or use the files in the local `.releases` folder.
+2. Extract the ZIP, keeping its `themes` folder beside `Oraclover.exe`, then run `Oraclover.exe` on Windows.
 3. Enter the Oracle connection details:
    - Username
    - Password
@@ -174,27 +174,39 @@ The project enables single-file compression, which is not supported for framewor
 The publish target creates:
 
 - `bin/Release/net10.0-windows/win-x64/publish/Oraclover.exe`
-- `releases/Oraclover_YY.MM.DD.exe`
-- `releases/Oraclover_YY.MM.DD.exe.sha256`
-- `releases/icon.ico`
-- `releases/themes/Light.json` and `releases/themes/Dark.json`
+- `.releases/Oraclover.exe`
+- `.releases/Oraclover.exe.sha256`
+- `.releases/Oraclover_YY.MM.DD_win-x64.zip` and its `.sha256` checksum
+- `.releases/icon.ico`
+- `.releases/themes/Light.json` and `.releases/themes/Dark.json`
 
-Publishing creates missing default theme files but does not overwrite existing files in `releases/themes`, preserving customizations.
+Publishing creates missing default theme files but does not overwrite existing files in `.releases/themes`, preserving customizations.
 
-The executable name and window title use the build version. The version is generated from the publish date as `yy.MM.dd`. For example, a build on December 19, 2026 produces version `26.12.19` and `Oraclover_26.12.19.exe`.
+The ZIP contains `Oraclover.exe`, its checksum, `icon.ico`, and the `themes` folder. Its filename includes the build version, generated from the publish date as `yy.MM.dd`; the executable inside keeps the stable name `Oraclover.exe`. Each publish overwrites `.releases/Oraclover.exe` and the ZIP for that version. To keep multiple same-day builds, give each a unique version, for example `-p:Version=26.12.26.2`.
 
-When publishing multiple builds on the same day, pass a unique version with a revision suffix (for example, `-p:Version=26.12.20.2`) to avoid overwriting the earlier dated executable.
-
-Verify a release checksum in PowerShell:
+Verify the executable checksum in PowerShell:
 
 ```powershell
-$exe = ".\releases\Oraclover_YY.MM.DD.exe"
+$exe = ".\.releases\Oraclover.exe"
 $expected = (Get-Content "$exe.sha256").Split(' ')[0]
 $actual = (Get-FileHash $exe -Algorithm SHA256).Hash
 if ($actual -ne $expected) { throw "Checksum mismatch" }
 ```
 
+To verify the ZIP instead, set `$exe` to the ZIP path (for example, `.\.releases\Oraclover_YY.MM.DD_win-x64.zip`); the same checksum commands apply.
+
 The checksum detects file changes only when the checksum itself was obtained from a trusted source. It is not a digital signature and does not prove who published the executable. Beta releases are not Authenticode-signed; Windows may show an unknown-publisher warning.
+
+### Create a GitHub release
+
+Releases are built and published by GitHub Actions when a version tag is pushed. First merge the release-ready changes, then create and push a tag matching the version, such as:
+
+```powershell
+git tag v26.12.26
+git push origin v26.12.26
+```
+
+The workflow validates the tag, runs the test suite, builds the versioned ZIP, verifies its checksum, and creates a GitHub Release with generated release notes and the ZIP plus checksum attached. Tags must use `vYY.MM.DD` or `vYY.MM.DD.N`; use the optional final number for another build on the same day, such as `v26.12.26.2`. Treat published tags as immutable; use a new version rather than reusing a release tag.
 
 ## Connection security
 

@@ -29,29 +29,48 @@
     <InternalsVisibleTo Include="Oraclover.Tests" />
   </ItemGroup>
 
-  <Target Name="CopyDatedExe" AfterTargets="Publish">
+  <Target Name="CopyReleaseExe" AfterTargets="Publish">
     <PropertyGroup>
-      <ReleaseDate>$(Version)</ReleaseDate>
-      <ReleaseExeName>Oraclover_$(ReleaseDate).exe</ReleaseExeName>
-      <ReleaseExePath>$(MSBuildProjectDirectory)\releases\$(ReleaseExeName)</ReleaseExePath>
+      <ReleaseExeName>Oraclover.exe</ReleaseExeName>
+      <ReleaseExePath>$(MSBuildProjectDirectory)\.releases\$(ReleaseExeName)</ReleaseExePath>
       <ReleaseChecksumPath>$(ReleaseExePath).sha256</ReleaseChecksumPath>
+      <ReleaseArchiveName>Oraclover_$(Version)_win-x64.zip</ReleaseArchiveName>
+      <ReleaseArchivePath>$(MSBuildProjectDirectory)\.releases\$(ReleaseArchiveName)</ReleaseArchivePath>
+      <ReleaseArchiveChecksumPath>$(ReleaseArchivePath).sha256</ReleaseArchiveChecksumPath>
+      <ReleasePackageDirectory>$(IntermediateOutputPath)release-package</ReleasePackageDirectory>
     </PropertyGroup>
-    <MakeDir Directories="$(MSBuildProjectDirectory)\releases" />
+    <MakeDir Directories="$(MSBuildProjectDirectory)\.releases" />
     <Copy SourceFiles="$(PublishDir)Oraclover.exe" DestinationFiles="$(ReleaseExePath)" />
-    <Copy SourceFiles="$(MSBuildProjectDirectory)\icon.ico" DestinationFiles="$(MSBuildProjectDirectory)\releases\icon.ico" />
-    <MakeDir Directories="$(MSBuildProjectDirectory)\releases\themes" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\icon.ico" DestinationFiles="$(MSBuildProjectDirectory)\.releases\icon.ico" />
+    <MakeDir Directories="$(MSBuildProjectDirectory)\.releases\themes" />
     <Copy SourceFiles="$(MSBuildProjectDirectory)\themes\Light.json"
-          DestinationFiles="$(MSBuildProjectDirectory)\releases\themes\Light.json"
-          Condition="!Exists('$(MSBuildProjectDirectory)\releases\themes\Light.json')" />
+          DestinationFiles="$(MSBuildProjectDirectory)\.releases\themes\Light.json"
+          Condition="!Exists('$(MSBuildProjectDirectory)\.releases\themes\Light.json')" />
     <Copy SourceFiles="$(MSBuildProjectDirectory)\themes\Dark.json"
-          DestinationFiles="$(MSBuildProjectDirectory)\releases\themes\Dark.json"
-          Condition="!Exists('$(MSBuildProjectDirectory)\releases\themes\Dark.json')" />
+          DestinationFiles="$(MSBuildProjectDirectory)\.releases\themes\Dark.json"
+          Condition="!Exists('$(MSBuildProjectDirectory)\.releases\themes\Dark.json')" />
     <GetFileHash Files="$(ReleaseExePath)" Algorithm="SHA256">
       <Output TaskParameter="Hash" PropertyName="ReleaseExeSha256" />
     </GetFileHash>
     <WriteLinesToFile
       File="$(ReleaseChecksumPath)"
       Lines="$(ReleaseExeSha256) *$(ReleaseExeName)"
+      Overwrite="true" />
+    <RemoveDir Directories="$(ReleasePackageDirectory)" />
+    <MakeDir Directories="$(ReleasePackageDirectory)\themes" />
+    <Copy SourceFiles="$(ReleaseExePath);$(ReleaseChecksumPath);$(MSBuildProjectDirectory)\.releases\icon.ico"
+          DestinationFolder="$(ReleasePackageDirectory)" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\.releases\themes\Light.json;$(MSBuildProjectDirectory)\.releases\themes\Dark.json"
+          DestinationFolder="$(ReleasePackageDirectory)\themes" />
+    <ZipDirectory SourceDirectory="$(ReleasePackageDirectory)"
+                  DestinationFile="$(ReleaseArchivePath)"
+                  Overwrite="true" />
+    <GetFileHash Files="$(ReleaseArchivePath)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="ReleaseArchiveSha256" />
+    </GetFileHash>
+    <WriteLinesToFile
+      File="$(ReleaseArchiveChecksumPath)"
+      Lines="$(ReleaseArchiveSha256) *$(ReleaseArchiveName)"
       Overwrite="true" />
   </Target>
 
