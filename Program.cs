@@ -13,9 +13,10 @@ static class Program
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         AppErrorLog.InitializeExceptionHandlers();
         AppErrorLog.StartNewRun();
-        // To customize application configuration such as set high DPI settings or default font,
-        // see https://aka.ms/applicationconfiguration.
-        ApplicationConfiguration.Initialize();
+        // Configure WinForms for classic/high-DPI environments where
+        // ApplicationConfiguration is unavailable.
+        System.Windows.Forms.Application.EnableVisualStyles();
+        System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
         AppErrorLog.WriteInformation(
             $"Application started. Version: " +
             $"{typeof(Program).Assembly.GetName().Version?.ToString() ?? "unknown"}; " +
