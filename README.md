@@ -4,17 +4,24 @@
   <img src="assets/oraclover-icon.png" alt="Oraclover logo" width="128">
 </p>
 
-Browse Oracle schemas and table data, run SQL, stage edits, and export results to CSV with this Windows desktop client.
+Oraclover is a Windows desktop client for browsing Oracle databases, running SQL,
+editing table data, and exporting results to CSV.
 
-Built with C# and Windows Forms on .NET 10, with Oracle Managed Data Access (ODP.NET Core).
+Built with C# and Windows Forms on .NET 10, using Oracle Managed Data Access
+(ODP.NET Core). An offline demo is available without a database.
 
 **AI disclosure:** Oraclover was developed mostly with AI assistance using GitHub Copilot. I do not claim that I wrote the code myself.
 
-**Download:** [Latest GitHub release](https://github.com/mevlin/oraclover/releases/latest) · Extract the ZIP and run `Oraclover.exe` (requires the .NET 10 Desktop Runtime, x64).
+**Download:** [Latest GitHub release](https://github.com/mevlin/oraclover/releases/latest) · Requires the .NET 10 Desktop Runtime (x64).
 
-**Quick links:** [Features](#features) · [Getting started](#getting-started) · [Requirements](#requirements) · [Troubleshooting](#troubleshooting)
+**Quick links:** [Getting started](#getting-started) · [Features](#features) · [Screenshots](#screenshots) · [Troubleshooting](#troubleshooting) · [Contact](#contact)
 
 **Community:** [Contributing](.github/CONTRIBUTING.md) · [Support](.github/SUPPORT.md) · [Security](.github/SECURITY.md) · [Code of Conduct](.github/CODE_OF_CONDUCT.md) · [License](LICENSE)
+
+## Contact
+
+For questions about Oraclover, message **mevlin** on Discord. For security
+issues, please follow the [security policy](.github/SECURITY.md).
 
 ## Screenshots
 
@@ -178,8 +185,11 @@ Network access and credentials are not required for the offline demo.
    - Host name or IP address
    - Port, usually `1521`
    - Service name, such as `ORCL`
-4. Keep **Require encrypted TCPS and server verification** enabled unless your Oracle listener and wallet/TLS setup have been configured for TCPS.
+4. Keep **Require encrypted TCPS and server verification** enabled when your Oracle listener and wallet/TLS setup support TCPS. For an intentionally unencrypted TCP listener, uncheck it and acknowledge the warning.
 5. Select **Login**.
+
+<details>
+<summary>Try the offline demo</summary>
 
 To explore without Oracle, select **Offline demo** on the login screen. The
 clearly labeled demo contains fictional data and is read-only. You can browse,
@@ -188,13 +198,47 @@ object browser, and diagnostics show fixed fictional examples; SQL execution,
 database editing, SQL filters, and recompilation are unavailable. Disconnect to
 return to the login screen.
 
+</details>
+
+<details>
+<summary>Saved connections and local data</summary>
+
 To reuse connection details, enter the username, host, port, service, and TCPS choice and select **Save**. Choose a saved connection from the list to fill those fields, or select **Delete** to remove it. Passwords are never saved and must be entered each time.
 
-Connection profiles are stored in `connections.json` beside the executable. Worksheet history and favorites are stored in `worksheet.json` in the same folder; history includes executed SQL even when execution fails. SQL may contain sensitive values, so protect these files and remove entries with the worksheet's **History** or **Favorites** controls. Moving the executable to another directory uses different files. The executable directory must be writable; storage errors are displayed and logged rather than silently ignored. Simultaneous application instances can report a file-lock error if they save at the same time. Temporary `.json.lock` files are removed when a write completes; older leftover lock files are removed the next time their associated data is saved.
+The following files are stored beside the executable:
 
-The persistent main window remains available alongside the login window and database browser windows. The login window validates and tests the connection, then opens the first database browser. Use the main window to open more browser windows, disconnect and log in again, or close Oraclover; closing the main window requires confirmation. Selecting the main window or a browser window brings it to the front of the other Oraclover windows without pinning it above unrelated applications. A failed TCPS attempt does not automatically retry over TCP; to use a listener configured for unencrypted TCP, explicitly uncheck the TCPS option and acknowledge the warning. If the required .NET 10 Desktop Runtime is missing, the Windows app host displays its runtime installation guidance before the application starts. Install the x64 Desktop Runtime from the [official .NET 10 download page](https://dotnet.microsoft.com/download/dotnet/10.0).
+- `connections.json`: saved connection profiles.
+- `worksheet.json`: worksheet favorites and history, including SQL whose execution failed.
+
+SQL may contain sensitive values. Protect these files and remove entries with the
+worksheet's **History** or **Favorites** controls. Moving the executable to
+another directory uses different files. The executable directory must be
+writable; storage errors are displayed and logged. Simultaneous application
+instances can report a file-lock error if they save at the same time. Temporary
+`.json.lock` files are removed when a write completes; older leftover lock files
+are removed the next time their associated data is saved.
+
+</details>
+
+<details>
+<summary>Managing windows and connections</summary>
+
+The main window remains available alongside the login and browser windows. Use
+it to open more browsers, disconnect and log in again, or close Oraclover
+(which requires confirmation). Selecting the main window or a browser brings it
+in front of other Oraclover windows, but not unrelated applications.
+
+A failed TCPS attempt does not automatically retry over TCP. If the required
+.NET 10 Desktop Runtime is missing, Windows displays installation guidance
+before the application starts. Install the x64 Desktop Runtime from the
+[official .NET 10 download page](https://dotnet.microsoft.com/download/dotnet/10.0).
+
+</details>
 
 ### Build and run from source
+
+<details>
+<summary>Show source build instructions</summary>
 
 From a terminal in the project directory:
 
@@ -209,7 +253,12 @@ Requirements:
 - Windows Forms development support
 - Oracle connectivity
 
+</details>
+
 ### Publish a single-file executable
+
+<details>
+<summary>Show publishing instructions</summary>
 
 The project uses a framework-dependent, single-file application for `win-x64`, with theme JSON files alongside it:
 
@@ -245,7 +294,12 @@ To verify the ZIP instead, set `$exe` to the ZIP path (for example, `.\.releases
 
 The checksum detects file changes only when the checksum itself was obtained from a trusted source. It is not a digital signature and does not prove who published the executable. Beta releases are not Authenticode-signed; Windows may show an unknown-publisher warning.
 
+</details>
+
 ### Create a GitHub release
+
+<details>
+<summary>Show release instructions</summary>
 
 Releases are built and published by GitHub Actions when a version tag is pushed. First merge the release-ready changes, then create and push a tag matching the version, such as:
 
@@ -256,17 +310,27 @@ git push origin v26.12.26
 
 The workflow validates the tag, runs the test suite, builds the versioned ZIP, verifies its checksum, and creates a GitHub Release with generated release notes and the ZIP plus checksum attached. Tags must use `vYY.MM.DD` or `vYY.MM.DD.N`; use the optional final number for another build on the same day, such as `v26.12.26.2`. Treat published tags as immutable; use a new version rather than reusing a release tag.
 
+</details>
+
 ## Connection security
 
 TCPS is enabled by default in the login window. When TCPS is selected, the application constructs and tests an Oracle TCPS connection with SSL server DN matching. A failed TCPS attempt leaves the login form open and does not trigger a TCP downgrade.
 
 To intentionally use TCP, uncheck the TCPS option before logging in. Oraclover warns that credentials and database traffic may be sent unencrypted. Only use this for a database listener that intentionally uses non-TLS connections on a trusted network.
 
+<details>
+<summary>Connection status and error logs</summary>
+
 The browser's connection indicator shows whether the session uses **TCPS** or **TCP**, including while reconnecting. Use **Disconnect** in the main window or a browser window to close the browser windows and return to login; the main window stays open. The browser checks connectivity every five seconds; when it detects a lost connection, it retries and refreshes the table list when the database is reachable again.
 
 Application errors and unhandled exceptions are logged to `Oraclover-errors.log` beside the executable. Open **Diagnostics > Open Error Log** to view it. The log rotates at 5 MB; the previous log is retained as `Oraclover-errors.log.old`. If the executable folder is not writable, the log is written under `%LOCALAPPDATA%\Oraclover`.
 
+</details>
+
 ## Using the browser
+
+<details>
+<summary>Browser usage, filtering, and editing</summary>
 
 1. Select a table from the table list.
 2. Use the text filter to search the currently loaded rows.
@@ -286,9 +350,15 @@ For responsiveness, the browser loads the first 500 rows returned by Oracle by d
 
 Oraclover requests a background garbage collection every five seconds to reclaim unused managed memory. This cannot free rows that are still loaded, and Windows memory usage may not decrease immediately. Garbage collection can also briefly affect responsiveness.
 
+</details>
+
 ## SQL worksheet behavior
 
 The worksheet accepts a single SQL statement and removes a trailing semicolon before execution.
+DDL statements implicitly commit in Oracle.
+
+<details>
+<summary>Supported statements and transaction behavior</summary>
 
 Supported statement categories:
 
@@ -303,7 +373,12 @@ The worksheet does not execute multiple statements or Oracle SQL scripts.
 
 While a statement or transaction is running, its worksheet remains visible but prevents further commands or closing until the operation completes. The progress indicator is indeterminate: Oracle does not provide a reliable percentage or remaining time for arbitrary SQL. Table commits also run in the background and temporarily disable that browser window. Large result sets still have to be bound and displayed by Windows Forms and can affect responsiveness.
 
+</details>
+
 ## Project structure
+
+<details>
+<summary>Project files and directories</summary>
 
 | Path | Purpose |
 |---|---|
@@ -316,11 +391,16 @@ While a statement or transaction is running, its worksheet remains visible but p
 | [Diagnostics](./Diagnostics) | Application error logging and log rotation |
 | [Oraclover.csproj](./Oraclover.csproj) | Target framework, versioning, dependencies, and publish behavior |
 
+</details>
+
 ## Dependencies
 
 - `Oracle.ManagedDataAccess.Core` 23.26.401
 
 ## Development
+
+<details>
+<summary>Running tests</summary>
 
 See [Build and run from source](#build-and-run-from-source) for setup instructions. Run tests from the repository root with:
 
@@ -330,34 +410,48 @@ dotnet test .\Oraclover.slnx -c Release
 
 The Oracle integration tests are skipped unless `ORACLOVER_TEST_CONNECTION_STRING` is set in the test process environment. Use an ODP.NET connection string for a disposable test database. By default, tests run synthetic `SELECT` statements from `DUAL` and a table-metadata count; they do not read user table contents or modify data. To test edits and transactions, explicitly set `ORACLOVER_TEST_ALLOW_SCHEMA_CHANGES=1`; this creates and drops a uniquely named scratch table, so use a test schema. Keep credentials out of source files and shared logs.
 
+</details>
+
 ## Troubleshooting
 
-### Login fails
+<details>
+<summary>Login fails</summary>
 
 - Confirm that the host, port, and service name match the Oracle listener.
 - Confirm that Oracle Net can route to the database from the Windows client.
 - Try the listener's TCP port instead of TCPS only if the listener supports TCP.
 - Verify that the username and password are valid and that the account is unlocked.
 
-### TCPS login fails
+</details>
+
+<details>
+<summary>TCPS login fails</summary>
 
 - Confirm that the listener supports TCPS.
 - Confirm that the required wallet, certificate, and trust configuration exist on the database and client.
 - Confirm that the server certificate name matches the host name used by the application.
 - Recheck that the Oracle service name is correct.
 
-### A table cannot be edited
+</details>
+
+<details>
+<summary>A table cannot be edited</summary>
 
 - The table may not have a primary key or usable ROWID.
 - The connected Oracle user may not have update permission.
 - A primary key column, a ROWID column, or another read-only database constraint may prevent editing.
 - Use **Enable editing anyway** only when a ROWID-based update is appropriate.
 
-### A SQL statement is not accepted
+</details>
+
+<details>
+<summary>A SQL statement is not accepted</summary>
 
 - Ensure the first non-comment token is a supported Oracle SQL keyword.
 - Do not enter a semicolon-separated script or SQL*Plus commands.
 - Use the **Commit** and **Rollback** buttons instead of entering transaction-control statements.
+
+</details>
 
 ## Safety and responsibility
 
