@@ -51,16 +51,20 @@ namespace Oraclover
             {
                 Alignment = ToolStripItemAlignment.Right
             };
+            if (isDemoMode)
+            {
+                recompileInvalidObjectsItem.Enabled = false;
+            }
 
             monospaceGridItem.CheckedChanged += (_, _) =>
                 SetGridMonospace(monospaceGridItem.Checked);
             viewMenu.DropDownItems.Add(monospaceGridItem);
             sqlWorksheetItem.Click += (_, _) =>
             {
-                SqlWorksheetForm worksheet = new SqlWorksheetForm(connectionString)
-                {
-                    Icon = Icon
-                };
+                SqlWorksheetForm worksheet = isDemoMode
+                    ? SqlWorksheetForm.CreateDemo()
+                    : new SqlWorksheetForm(connectionString);
+                worksheet.Icon = Icon;
                 openWorksheets.Add(worksheet);
                 worksheet.FormClosed += (_, _) => openWorksheets.Remove(worksheet);
                 ThemeManager.Apply(worksheet, ThemeManager.CurrentProfile);
@@ -76,8 +80,9 @@ namespace Oraclover
             newBrowserWindowItem.Click += (_, _) => openBrowserWindow();
             browseObjectsItem.Click += (_, _) =>
             {
-                DatabaseObjectsForm browser =
-                    new DatabaseObjectsForm(connectionString, Icon);
+                DatabaseObjectsForm browser = isDemoMode
+                    ? DatabaseObjectsForm.CreateDemo(Icon)
+                    : new DatabaseObjectsForm(connectionString, Icon);
                 openObjectBrowsers.Add(browser);
                 browser.FormClosed += (_, _) => openObjectBrowsers.Remove(browser);
                 browser.Show(this);
@@ -366,7 +371,7 @@ namespace Oraclover
         {
             Form resultsWindow = new Form
             {
-                Text = title,
+                Text = isDemoMode ? $"{title} - OFFLINE DEMO" : title,
                 StartPosition = FormStartPosition.CenterParent,
                 Size = new Size(1100, 650),
                 MinimumSize = new Size(700, 400),
@@ -412,7 +417,7 @@ namespace Oraclover
             resultsWindow.Show(this);
             try
             {
-                DataTable results = await Task.Run(() =>
+                DataTable results = isDemoMode ? DemoData.CreateDiagnostic(title) : await Task.Run(() =>
                 {
                     DataTable table = new DataTable();
                     using OracleConnection connection = new OracleConnection(connectionString);
@@ -426,7 +431,9 @@ namespace Oraclover
                 timer.Stop();
                 progress.Visible = false;
                 resultsGrid.DataSource = results;
-                status.Text = $"{results.Rows.Count:N0} row(s) returned in {elapsed.Elapsed:hh\\:mm\\:ss}.";
+                status.Text = isDemoMode
+                    ? $"OFFLINE DEMO - {results.Rows.Count:N0} fictional row(s)."
+                    : $"{results.Rows.Count:N0} row(s) returned in {elapsed.Elapsed:hh\\:mm\\:ss}.";
             }
             catch (Exception ex)
             {

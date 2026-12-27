@@ -16,6 +16,35 @@ Built with C# and Windows Forms on .NET 10, with Oracle Managed Data Access (ODP
 
 **Community:** [Contributing](.github/CONTRIBUTING.md) · [Support](.github/SUPPORT.md) · [Security](.github/SECURITY.md) · [Code of Conduct](.github/CODE_OF_CONDUCT.md) · [License](LICENSE)
 
+## Screenshots
+
+These screenshots show fictional data in the read-only offline demo.
+
+![Offline demo showing example order data](assets/demo-data.png)
+
+![Offline demo showing example column metadata](assets/demo-columns.png)
+
+<details>
+<summary>More screenshots</summary>
+
+**SQL worksheet**
+
+![Offline demo showing example SQL and results](assets/demo-worksheet.png)
+
+**Object browser**
+
+![Offline demo showing example database objects](assets/demo-objects.png)
+
+**Diagnostics**
+
+![Offline demo showing example user sessions](assets/demo-diagnostics.png)
+
+**Table constraints**
+
+![Offline demo showing example table constraints](assets/demo-constraints.png)
+
+</details>
+
 ## Features
 
 <details>
@@ -135,6 +164,7 @@ To collect load timings, select the slow table and visit the **Columns**, **Cons
 - Oracle database credentials with permission to access the required objects
 
 Oracle Database 12c Release 1 (12.1.0.2) or later is the recommended minimum database version for this application. Oracle 10g and 11g are not supported.
+Network access and credentials are not required for the offline demo.
 
 ## Getting started
 
@@ -150,6 +180,13 @@ Oracle Database 12c Release 1 (12.1.0.2) or later is the recommended minimum dat
    - Service name, such as `ORCL`
 4. Keep **Require encrypted TCPS and server verification** enabled unless your Oracle listener and wallet/TLS setup have been configured for TCPS.
 5. Select **Login**.
+
+To explore without Oracle, select **Offline demo** on the login screen. The
+clearly labeled demo contains fictional data and is read-only. You can browse,
+search, sort, inspect table metadata, and export the example data. The worksheet,
+object browser, and diagnostics show fixed fictional examples; SQL execution,
+database editing, SQL filters, and recompilation are unavailable. Disconnect to
+return to the login screen.
 
 To reuse connection details, enter the username, host, port, service, and TCPS choice and select **Save**. Choose a saved connection from the list to fill those fields, or select **Delete** to remove it. Passwords are never saved and must be entered each time.
 

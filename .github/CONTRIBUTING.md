@@ -17,6 +17,8 @@ By participating, you agree to follow the project's [Code of Conduct](CODE_OF_CO
 
 Oraclover is a Windows Forms application targeting `net10.0-windows`.
 Install the .NET 10 SDK and use a Windows environment to build and run it.
+Select **Offline demo** on the login screen to explore the read-only interface
+with fictional data when an Oracle database is unavailable.
 
 From the repository root:
 

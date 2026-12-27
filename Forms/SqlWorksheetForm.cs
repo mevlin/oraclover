@@ -12,7 +12,10 @@ namespace Oraclover
 {
     public sealed class SqlWorksheetForm : Form
     {
-        private readonly WorksheetExecutor executor;
+        private readonly WorksheetExecutor? worksheetExecutor;
+        private WorksheetExecutor executor => worksheetExecutor ??
+            throw new InvalidOperationException("SQL execution is disabled in offline demo mode.");
+        private bool isDemoMode => worksheetExecutor == null;
         private readonly SqlEditor sqlEditor;
         private readonly DataGridView resultsGrid;
         private readonly Label statusLabel;
@@ -30,9 +33,16 @@ namespace Oraclover
         private bool closeAfterRollback;
 
         public SqlWorksheetForm(string connectionString)
+            : this(new WorksheetExecutor(connectionString))
         {
-            executor = new WorksheetExecutor(connectionString);
-            Text = "SQL Worksheet";
+        }
+
+        internal static SqlWorksheetForm CreateDemo() => new SqlWorksheetForm(executor: null);
+
+        private SqlWorksheetForm(WorksheetExecutor? executor)
+        {
+            worksheetExecutor = executor;
+            Text = isDemoMode ? "SQL Worksheet - OFFLINE DEMO" : "SQL Worksheet";
             StartPosition = FormStartPosition.CenterParent;
             ClientSize = new Size(1050, 720);
             MinimumSize = new Size(750, 520);
@@ -166,10 +176,27 @@ namespace Oraclover
                 }
             };
             FormClosing += SqlWorksheetForm_FormClosing;
+            if (isDemoMode)
+            {
+                editorLabel.Text = "Offline demo: example SQL and results (execution unavailable)";
+                sqlEditor.Text = "SELECT ORDER_ID, CUSTOMER_ID, ORDER_DATE, STATUS, TOTAL_AMOUNT" +
+                    Environment.NewLine + "FROM ORDERS" + Environment.NewLine +
+                    "ORDER BY ORDER_DATE DESC";
+                sqlEditor.ReadOnly = true;
+                runButton.Enabled = false;
+                historyButton.Enabled = false;
+                favoritesButton.Enabled = false;
+                saveFavoriteButton.Enabled = false;
+                DataTable results = DemoData.CreateTable("ORDERS");
+                results.DefaultView.Sort = "ORDER_DATE DESC";
+                resultsGrid.DataSource = results;
+                statusLabel.Text = "OFFLINE DEMO - fictional results; SQL execution is unavailable.";
+            }
         }
 
         private async void RunButton_Click(object? sender, EventArgs e)
         {
+            if (isDemoMode) return;
             if (busy) return;
             string statement;
             SqlStatementKind kind;
@@ -368,6 +395,7 @@ namespace Oraclover
 
         private async void SqlWorksheetForm_FormClosing(object? sender, FormClosingEventArgs e)
         {
+            if (isDemoMode) return;
             if (busy)
             {
                 e.Cancel = true;

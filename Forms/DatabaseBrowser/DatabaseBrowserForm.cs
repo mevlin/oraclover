@@ -93,7 +93,10 @@ namespace Oraclover
             long ElapsedMilliseconds,
             string Details);
 
-        private readonly string connectionString;
+        private readonly string? oracleConnectionString;
+        private readonly bool isDemoMode;
+        private string connectionString => oracleConnectionString ??
+            throw new InvalidOperationException("Oracle access is disabled in offline demo mode.");
         private readonly bool usesTcps;
         private readonly string connectionIdentity;
         private readonly Action openBrowserWindow;
@@ -160,11 +163,30 @@ namespace Oraclover
             string connectionIdentity,
             Action openBrowserWindow,
             Action disconnectFromDatabase)
+            : this(connectionString, usesTcps, connectionIdentity,
+                openBrowserWindow, disconnectFromDatabase, false)
         {
+        }
+
+        internal static DatabaseBrowserForm CreateDemo(
+            Action openBrowserWindow, Action disconnectFromDatabase) =>
+            new DatabaseBrowserForm(null, false, "OFFLINE DEMO - fictional data",
+                openBrowserWindow, disconnectFromDatabase, true);
+
+        private DatabaseBrowserForm(
+            string? connectionString,
+            bool usesTcps,
+            string connectionIdentity,
+            Action openBrowserWindow,
+            Action disconnectFromDatabase,
+            bool isDemoMode)
+        {
+            if (!isDemoMode) ArgumentNullException.ThrowIfNull(connectionString);
+            this.isDemoMode = isDemoMode;
+            oracleConnectionString = connectionString;
             InitializeComponent();
             InitializeGridLoadingOverlay();
             InitializeTextEncodingSelector();
-            this.connectionString = connectionString;
             this.usesTcps = usesTcps;
             this.connectionIdentity = connectionIdentity;
             this.openBrowserWindow = openBrowserWindow;
@@ -239,8 +261,15 @@ namespace Oraclover
             UpdateTabHeaderFill();
             ApplyThemeProfile();
             LayoutMainHeader();
-            reconnectTimer.Start();
-            ReconnectTimer_Tick(this, EventArgs.Empty);
+            if (isDemoMode)
+            {
+                InitializeDemo();
+            }
+            else
+            {
+                reconnectTimer.Start();
+                ReconnectTimer_Tick(this, EventArgs.Empty);
+            }
         }
 
         private void InitializeTextEncodingSelector()
@@ -475,6 +504,13 @@ namespace Oraclover
 
         private void UpdateConnectionStatus(bool isConnected)
         {
+            if (isDemoMode)
+            {
+                lblStatus.BackColor = Color.DarkOrange;
+                lblStatus.ForeColor = ThemeManager.GetReadableTextColor(lblStatus.BackColor);
+                lblStatus.Text = "OFFLINE DEMO";
+                return;
+            }
             lblStatus.BackColor = isConnected ? System.Drawing.Color.Green : System.Drawing.Color.Red;
             lblStatus.ForeColor = ThemeManager.GetReadableTextColor(lblStatus.BackColor);
             string transport = usesTcps ? "TCPS" : "TCP";

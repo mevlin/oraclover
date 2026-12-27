@@ -12,15 +12,28 @@ namespace Oraclover
         private readonly ComboBox savedConnections = new ComboBox();
         private readonly Button saveConnection = new Button();
         private readonly Button deleteConnection = new Button();
+        private readonly Button demoButton = new Button();
         public string ConnectionString { get; private set; } = "";
         public bool UsesTcps { get; private set; }
         public string ConnectionIdentity { get; private set; } = "";
+        public bool IsDemoMode { get; private set; }
 
         public LoginForm()
         {
             InitializeComponent();
 
             InitializeSavedConnections();
+            demoButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            demoButton.Location = new Point(25, btnCancel.Top);
+            demoButton.Size = new Size(90, 25);
+            demoButton.Text = "Offline demo";
+            demoButton.Click += (_, _) =>
+            {
+                IsDemoMode = true;
+                DialogResult = DialogResult.OK;
+                Close();
+            };
+            Controls.Add(demoButton);
             txtPassword.UseSystemPasswordChar = true;
             AcceptButton = btnLogin;
             CancelButton = btnCancel;
@@ -268,6 +281,7 @@ namespace Oraclover
             btnLogin.Text = connecting ? "Connecting..." : "Login";
             btnCancel.Enabled = !connecting;
             btnTheme.Enabled = !connecting;
+            demoButton.Enabled = !connecting;
             txtUsername.Enabled = !connecting;
             txtPassword.Enabled = !connecting;
             txtAddress.Enabled = !connecting;

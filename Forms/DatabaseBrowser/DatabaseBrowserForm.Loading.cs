@@ -51,6 +51,12 @@ namespace Oraclover
         {
             if (committingTableChanges || tableLoadCancellation != null) return;
 
+            if (isDemoMode)
+            {
+                LoadDemoTable(tableName, preserveFilters, requestedSort);
+                return;
+            }
+
             string previousTextFilter = preserveFilters ? txtRowFilter.Text : "";
             string previousWhereText = requestedWhereText ??
                 (preserveFilters ? txtWhereFilter.Text : "");
@@ -419,7 +425,7 @@ namespace Oraclover
                 columnLayoutTimer.Elapsed,
                 $"{gridRows.Columns.Count:N0} columns");
 
-            bool canEdit = currentPrimaryKeyColumns.Count > 0;
+            bool canEdit = !isDemoMode && currentPrimaryKeyColumns.Count > 0;
             gridRows.ReadOnly = !canEdit && !editingWithoutPrimaryKey;
             btnEnableEditing.Visible =
                 !canEdit && currentRowIdColumnName != null && !editingWithoutPrimaryKey;

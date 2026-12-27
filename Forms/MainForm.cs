@@ -18,6 +18,7 @@ namespace Oraclover
         private string? connectionString;
         private bool usesTcps;
         private string? connectionIdentity;
+        private bool isDemoMode;
         private bool closeConfirmed;
 
         public MainForm()
@@ -140,21 +141,22 @@ namespace Oraclover
 
         private void ShowLoginWindow()
         {
-            if (connectionString != null) return;
+            if (connectionString != null || isDemoMode) return;
 
             using LoginForm loginForm = new LoginForm();
             if (loginForm.ShowDialog(this) != DialogResult.OK) return;
 
-            connectionString = loginForm.ConnectionString;
+            isDemoMode = loginForm.IsDemoMode;
+            connectionString = isDemoMode ? null : loginForm.ConnectionString;
             usesTcps = loginForm.UsesTcps;
-            connectionIdentity = loginForm.ConnectionIdentity;
+            connectionIdentity = isDemoMode ? "OFFLINE DEMO - fictional data" : loginForm.ConnectionIdentity;
             UpdateConnectionStatus();
             OpenBrowserWindow();
         }
 
         private void OpenBrowserWindow()
         {
-            if (connectionString == null ||
+            if ((!isDemoMode && connectionString == null) ||
                 connectionIdentity == null ||
                 IsDisposed ||
                 Disposing)
@@ -162,15 +164,12 @@ namespace Oraclover
                 return;
             }
 
-            DatabaseBrowserForm browser = new DatabaseBrowserForm(
-                connectionString,
-                usesTcps,
-                connectionIdentity,
-                OpenBrowserWindow,
-                DisconnectAndLogin)
-            {
-                StartPosition = FormStartPosition.CenterScreen
-            };
+            DatabaseBrowserForm browser = isDemoMode
+                ? DatabaseBrowserForm.CreateDemo(OpenBrowserWindow, DisconnectAndLogin)
+                : new DatabaseBrowserForm(
+                    connectionString!, usesTcps, connectionIdentity,
+                    OpenBrowserWindow, DisconnectAndLogin);
+            browser.StartPosition = FormStartPosition.CenterScreen;
             browserWindows.Add(browser);
             browser.FormClosed += (_, _) => browserWindows.Remove(browser);
             browser.Activated += (_, _) => browser.BringToFront();
@@ -179,10 +178,11 @@ namespace Oraclover
 
         private void DisconnectAndLogin()
         {
-            if (connectionString == null) return;
+            if (connectionString == null && !isDemoMode) return;
             if (!CloseBrowserWindows()) return;
 
             connectionString = null;
+            isDemoMode = false;
             connectionIdentity = null;
             UpdateConnectionStatus();
             ShowLoginWindow();
@@ -204,8 +204,10 @@ namespace Oraclover
 
         private void UpdateConnectionStatus()
         {
-            bool isConnected = connectionString != null;
-            connectionStatus.Text = isConnected
+            bool isConnected = connectionString != null || isDemoMode;
+            connectionStatus.Text = isDemoMode
+                ? "Offline demo - fictional data (no database connection)."
+                : isConnected
                 ? $"Connected: {connectionIdentity}"
                 : "Not connected to a database.";
             openBrowserButton.Enabled = isConnected;

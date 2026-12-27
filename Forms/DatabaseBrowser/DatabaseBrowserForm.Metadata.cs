@@ -18,6 +18,23 @@ namespace Oraclover
         private async Task LoadSelectedMetadataAsync()
         {
             if (currentTableName == null || tabTableView.SelectedTab == null) return;
+            if (isDemoMode)
+            {
+                if (currentTable != null)
+                {
+                    if (tabTableView.SelectedTab == tabColumns)
+                        gridColumns.DataSource = DemoData.CreateColumnMetadata(currentTable);
+                    else if (tabTableView.SelectedTab == tabConstraints)
+                        gridConstraints.DataSource = DemoData.CreateMetadata(currentTable, "Constraints");
+                    else if (tabTableView.SelectedTab == tabTriggers)
+                        gridTriggers.DataSource = DemoData.CreateMetadata(currentTable, "Triggers");
+                    else if (tabTableView.SelectedTab == tabIndexes)
+                        gridIndexes.DataSource = DemoData.CreateMetadata(currentTable, "Indexes");
+                    else if (tabTableView.SelectedTab == tabDetails)
+                        gridTableDetails.DataSource = DemoData.CreateMetadata(currentTable, "Details");
+                }
+                return;
+            }
 
             (DataGridView Grid, string Query)? metadata =
                 GetMetadataRequest(tabTableView.SelectedTab);

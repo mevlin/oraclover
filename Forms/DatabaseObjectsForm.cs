@@ -38,7 +38,10 @@ namespace Oraclover
             "TYPE BODY"
         };
 
-        private readonly string connectionString;
+        private readonly string? oracleConnectionString;
+        private string connectionString => oracleConnectionString ??
+            throw new InvalidOperationException("Oracle access is disabled in offline demo mode.");
+        private bool isDemoMode => oracleConnectionString == null;
         private readonly ComboBox typeFilter = new ComboBox();
         private readonly DataGridView objectsGrid = new DataGridView();
         private readonly RichTextBox sourceView = new RichTextBox();
@@ -47,9 +50,18 @@ namespace Oraclover
         private int sourceRequestVersion;
 
         public DatabaseObjectsForm(string connectionString, Icon? icon)
+            : this(connectionString, icon, false)
         {
-            this.connectionString = connectionString;
-            Text = "Database Objects (Read-only)";
+        }
+
+        internal static DatabaseObjectsForm CreateDemo(Icon? icon) =>
+            new DatabaseObjectsForm(null, icon, true);
+
+        private DatabaseObjectsForm(string? connectionString, Icon? icon, bool demo)
+        {
+            if (!demo) ArgumentNullException.ThrowIfNull(connectionString);
+            oracleConnectionString = connectionString;
+            Text = demo ? "Database Objects - OFFLINE DEMO (Read-only)" : "Database Objects (Read-only)";
             StartPosition = FormStartPosition.CenterParent;
             Size = new Size(1050, 760);
             MinimumSize = new Size(800, 600);
@@ -67,6 +79,7 @@ namespace Oraclover
                     "Only experienced Oracle users should modify these objects.",
                 TextAlign = ContentAlignment.MiddleLeft
             };
+            if (demo) warningLabel.Text = "OFFLINE DEMO: fictional objects and definitions; no database connection.";
 
             Label filterLabel = new Label
             {
@@ -158,6 +171,13 @@ namespace Oraclover
 
         private async Task LoadObjectsAsync()
         {
+            if (isDemoMode)
+            {
+                objects = DemoData.CreateObjects();
+                objectsGrid.DataSource = objects;
+                ApplyTypeFilter();
+                return;
+            }
             typeFilter.Enabled = false;
             objectsGrid.Enabled = false;
 
@@ -218,6 +238,12 @@ namespace Oraclover
             string objectType = Convert.ToString(selectedObject["OBJECT_TYPE"]) ?? "";
             int requestVersion = ++sourceRequestVersion;
             sourceView.Clear();
+            if (isDemoMode)
+            {
+                sourceView.Text = DemoData.GetObjectDefinition(objectName);
+                statusLabel.Text = $"OFFLINE DEMO - fictional {objectType} {objectName}.";
+                return;
+            }
             statusLabel.Text = $"Loading {objectType} definition...";
 
             if (objectType != "VIEW" && Array.IndexOf(SourceTypes, objectType) < 0)

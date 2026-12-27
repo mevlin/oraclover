@@ -232,7 +232,11 @@ namespace Oraclover
                     TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
 
             string details;
-            if (!tableEntry.StatisticsLoaded)
+            if (isDemoMode)
+            {
+                details = $"Rows: {tableEntry.EstimatedRowCount:N0}  |  Fictional data";
+            }
+            else if (!tableEntry.StatisticsLoaded)
             {
                 details = "Rows: ...  |  Allocated data: ...";
             }

@@ -221,7 +221,7 @@ namespace Oraclover
             if (currentTable == null || currentTableName == null)
             {
                 lblTableInfo.Text = "Select a table to view its columns and rows.";
-                lblTableSummary.Text = $"Connected as {connectionIdentity}";
+                lblTableSummary.Text = isDemoMode ? connectionIdentity : $"Connected as {connectionIdentity}";
                 btnRefreshTable.Enabled = false;
                 btnExportCsv.Enabled = false;
                 btnApplyWhere.Enabled = false;
@@ -258,7 +258,9 @@ namespace Oraclover
                     ? $"{totalRows:N0} rows"
                     : $"{visibleRows:N0} of {totalRows:N0} rows";
             }
-            string editStatus = currentPrimaryKeyColumns.Count > 0
+            string editStatus = isDemoMode
+                ? " (read-only demo)"
+                : currentPrimaryKeyColumns.Count > 0
                 ? ""
                 : editingWithoutPrimaryKey
                     ? " (editing by ROWID; no primary key)"
@@ -271,11 +273,11 @@ namespace Oraclover
             lblTableInfo.Text =
                 $"{currentTableName} — {columnCount} columns, {rowCount}{editStatus}" +
                 (changesPending ? " | staged changes not committed" : "");
-            lblTableSummary.Text = $"Connected as {connectionIdentity}" +
+            lblTableSummary.Text = (isDemoMode ? connectionIdentity : $"Connected as {connectionIdentity}") +
                 (changesPending ? " | staged changes not committed" : "");
             btnRefreshTable.Enabled = true;
             btnExportCsv.Enabled = true;
-            btnApplyWhere.Enabled = true;
+            btnApplyWhere.Enabled = !isDemoMode;
             btnLoadAllRows.Visible = hasMoreRows;
             btnLoadAllRows.Enabled = hasMoreRows && tableLoadCancellation == null;
         }

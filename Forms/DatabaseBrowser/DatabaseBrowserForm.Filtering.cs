@@ -121,6 +121,14 @@ namespace Oraclover
                     columnName,
                     StringComparison.OrdinalIgnoreCase) &&
                 !appliedSort[0].Descending;
+            if (isDemoMode)
+            {
+                appliedSort = new List<SortTerm> { new SortTerm(columnName, descending) };
+                currentTable.DefaultView.Sort =
+                    $"[{columnName.Replace("]", "]]")}] {(descending ? "DESC" : "ASC")}";
+                UpdateSortGlyphs();
+                return;
+            }
             if (!ConfirmDiscardStagedChanges("Sorting the table"))
             {
                 return;
