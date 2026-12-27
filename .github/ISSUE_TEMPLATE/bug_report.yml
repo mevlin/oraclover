@@ -1,0 +1,47 @@
+name: Bug report
+description: Report a reproducible problem with Oraclover.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include passwords, connection strings, private keys, customer data, or other secrets. Review screenshots and logs before attaching them.
+  - type: input
+    id: version
+    attributes:
+      label: Oraclover version
+      description: The release version, or the commit if using a development build.
+    validations:
+      required: true
+  - type: input
+    id: windows-version
+    attributes:
+      label: Windows version
+      placeholder: "Windows 11"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Describe the problem and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Give the shortest steps that reliably reproduce the problem. Use fictional or redacted database details.
+      placeholder: |
+        1. Open ...
+        2. Select ...
+        3. See the error ...
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Add sanitized error text or screenshots if useful. Remove database names, table names, SQL, user names, and any other sensitive information.
+    validations:
+      required: false

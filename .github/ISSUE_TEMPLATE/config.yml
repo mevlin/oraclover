@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/mevlin/oraclover/blob/main/SECURITY.md
+    about: Read how to report a vulnerability privately. Do not open a public issue.
+  - name: Get help
+    url: https://github.com/mevlin/oraclover/blob/main/SUPPORT.md
+    about: Check support guidance before opening an issue.
