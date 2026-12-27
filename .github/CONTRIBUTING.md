@@ -23,18 +23,20 @@ From the repository root:
 ```powershell
 dotnet restore .\Oraclover.csproj
 dotnet build .\Oraclover.csproj -c Release --no-restore
+dotnet test .\Oraclover.slnx -c Release
 ```
 
-This repository does not include a test project. If you run tests from another
-development setup, use a disposable Oracle test database and keep its
-credentials out of the repository and logs.
+Oracle integration tests are skipped unless `ORACLOVER_TEST_CONNECTION_STRING`
+is set in the test process environment. Use a disposable test database and
+keep credentials out of the repository and logs. Scratch-table tests also
+require `ORACLOVER_TEST_ALLOW_SCHEMA_CHANGES=1`; use a dedicated test schema.
 
 ## Pull requests
 
 - Describe the problem, the change, and any relevant testing in the pull
   request.
 - Add or update focused tests for behavior you change when practical.
-- Run the build above and report any checks you could not run.
+- Run the build and tests above and report any checks you could not run.
 - Keep documentation in sync when behavior or setup instructions change.
 - Avoid unrelated formatting or refactoring.
 

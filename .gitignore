@@ -1,20 +1,22 @@
-# Build outputs
+# Build and test outputs
 bin/
 obj/
+TestResults/
+*.trx
 
-# Local releases folder (optional: uncomment if you don't want binaries in git)
+# Local release packages
 .releases/
 
 # User-specific settings & IDE files
+.vs/
 .vscode/
-*.csproj.user
 *.user
 .DS_Store
-*.png
 *.exe
 
 # Crash dumps / logs
 *.log
+*.log.old
 
 # Local connection profiles and SQL history
 connections.json*

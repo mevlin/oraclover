@@ -1,0 +1,59 @@
+name: Release
+
+"on":
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Validate release tag
+        id: version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_NAME -notmatch '^v(?<version>\d+\.\d+\.\d+(?:\.\d+)?)$') {
+            throw "Tag must use vYY.MM.DD or vYY.MM.DD.N format (for example, v26.12.26)."
+          }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "value=$($Matches.version)"
+      - name: Test
+        run: dotnet test .\Oraclover.slnx -c Release
+      - name: Check vulnerable packages
+        run: dotnet list .\Oraclover.csproj package --vulnerable --include-transitive
+      - name: Publish release package
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          dotnet publish .\Oraclover.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=false "-p:Version=$env:RELEASE_VERSION"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify release package
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          $archive = ".\.releases\Oraclover_{0}_win-x64.zip" -f $env:RELEASE_VERSION
+          $checksumFile = "$archive.sha256"
+          if (!(Test-Path $archive) -or !(Test-Path $checksumFile)) {
+            throw "Expected release package or checksum was not created."
+          }
+          $expected = (Get-Content $checksumFile).Split(' ')[0]
+          $actual = (Get-FileHash $archive -Algorithm SHA256).Hash
+          if ($actual -ne $expected) { throw "Release ZIP checksum mismatch." }
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          $archive = ".\.releases\Oraclover_{0}_win-x64.zip" -f $env:RELEASE_VERSION
+          gh release create $env:GITHUB_REF_NAME $archive "$archive.sha256" --verify-tag --title "Oraclover $env:GITHUB_REF_NAME" --generate-notes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

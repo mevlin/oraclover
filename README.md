@@ -1,7 +1,7 @@
 # Oraclover
 
 <p align="center">
-  <img src="icon.ico" alt="Oraclover logo" width="128">
+  <img src="assets/oraclover-icon.png" alt="Oraclover logo" width="128">
 </p>
 
 Browse Oracle schemas and table data, run SQL, stage edits, and export results to CSV with this Windows desktop client.

@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Oraclover.Tests/Oraclover.Tests.csproj" />
+  <Project Path="Oraclover.csproj" />
+</Solution>
