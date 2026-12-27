@@ -1,7 +1,7 @@
 # Getting Help
 
-- Read the [project documentation](README.md) and its
-  [troubleshooting section](README.md#troubleshooting).
+- Read the [project documentation](../README.md) and its
+  [troubleshooting section](../README.md#troubleshooting).
 - For a reproducible bug, use the **Bug report** issue form.
 - For a feature idea, use the **Feature request** issue form.
 - For a security concern, follow [SECURITY.md](SECURITY.md); do not post it

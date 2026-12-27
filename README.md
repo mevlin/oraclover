@@ -14,7 +14,7 @@ Built with C# and Windows Forms on .NET 10, with Oracle Managed Data Access (ODP
 
 **Quick links:** [Features](#features) · [Getting started](#getting-started) · [Requirements](#requirements) · [Troubleshooting](#troubleshooting)
 
-**Community:** [Contributing](CONTRIBUTING.md) · [Support](SUPPORT.md) · [Security](SECURITY.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [License](LICENSE)
+**Community:** [Contributing](.github/CONTRIBUTING.md) · [Support](.github/SUPPORT.md) · [Security](.github/SECURITY.md) · [Code of Conduct](.github/CODE_OF_CONDUCT.md) · [License](LICENSE)
 
 ## Features
 
