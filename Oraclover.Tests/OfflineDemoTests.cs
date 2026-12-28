@@ -1,4 +1,5 @@
 using System.Data;
+using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Windows.Forms;
@@ -7,6 +8,146 @@ namespace Oraclover.Tests;
 
 public class OfflineDemoTests
 {
+    [Fact]
+    public void MainWindowMenuCanOpenBeforeItsWindowListIsPopulated()
+    {
+        Exception? failure = null;
+        Thread thread = new Thread(() =>
+        {
+            try
+            {
+                using MainForm main = new MainForm();
+                ToolStripMenuItem windowMenu = main.MainMenuStrip!.Items
+                    .OfType<ToolStripMenuItem>().Single(item => item.Text == "Window");
+                Assert.True(windowMenu.HasDropDownItems);
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
+    public void MainWindowTitleTracksConnectionWithoutShowingPassword()
+    {
+        Exception? failure = null;
+        Thread thread = new Thread(() =>
+        {
+            try
+            {
+                using MainForm main = new MainForm();
+                Type type = typeof(MainForm);
+                FieldInfo connection = type.GetField("connectionString", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                FieldInfo identity = type.GetField("connectionIdentity", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                FieldInfo demo = type.GetField("isDemoMode", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                MethodInfo update = type.GetMethod("UpdateConnectionStatus", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                Assert.Equal("Oraclover - Main Window", main.Text);
+                connection.SetValue(main, "Password=secret");
+                identity.SetValue(main, "USER @ host:1521/service");
+                update.Invoke(main, null);
+                Assert.Equal("Oraclover - Main Window - USER @ host:1521/service", main.Text);
+                Assert.DoesNotContain("secret", main.Text);
+                connection.SetValue(main, null);
+                identity.SetValue(main, "OFFLINE DEMO - fictional data");
+                demo.SetValue(main, true);
+                update.Invoke(main, null);
+                Assert.Equal("Oraclover - Main Window - OFFLINE DEMO - fictional data", main.Text);
+                demo.SetValue(main, false);
+                identity.SetValue(main, null);
+                update.Invoke(main, null);
+                Assert.Equal("Oraclover - Main Window", main.Text);
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
+    public void InvalidObjectsDemoRefreshesWithoutEnablingRecompilation()
+    {
+        Exception? failure = null;
+        Thread thread = new Thread(() =>
+        {
+            try
+            {
+                using InvalidObjectsForm form = new InvalidObjectsForm(null, "OFFLINE DEMO", null);
+                form.Show();
+                DataGridView grid = Field<DataGridView>(form, "resultsGrid");
+                Stopwatch timer = Stopwatch.StartNew();
+                while (grid.DataSource == null && timer.Elapsed < TimeSpan.FromSeconds(5))
+                {
+                    Application.DoEvents();
+                    Thread.Sleep(10);
+                }
+                DataTable first = Assert.IsType<DataTable>(grid.DataSource);
+                Assert.Single(first.Rows.Cast<DataRow>());
+                Assert.False(Field<Button>(form, "recompileButton").Enabled);
+                Assert.False(Field<Button>(form, "recompileAllButton").Enabled);
+                Field<Button>(form, "refreshButton").PerformClick();
+                timer.Restart();
+                while (ReferenceEquals(first, grid.DataSource) && timer.Elapsed < TimeSpan.FromSeconds(5))
+                {
+                    Application.DoEvents();
+                    Thread.Sleep(10);
+                }
+                Assert.NotSame(first, grid.DataSource);
+                Assert.Single(Assert.IsType<DataTable>(grid.DataSource).Rows.Cast<DataRow>());
+                form.Close();
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
+    public void ConnectionIdentityIsShownWithoutPasswordInWindowTitlesOrLabels()
+    {
+        Exception? failure = null;
+        Thread thread = new Thread(() =>
+        {
+            try
+            {
+                const string identity = "USER @ host:1521/service";
+                using SqlWorksheetForm worksheet = new SqlWorksheetForm("Password=secret", identity);
+                using DatabaseObjectsForm objects = new DatabaseObjectsForm("Password=secret", null, identity);
+                using InvalidObjectsForm invalid = new InvalidObjectsForm("Password=secret", identity, null);
+                foreach (Form form in new Form[] { worksheet, objects, invalid })
+                {
+                    Assert.DoesNotContain("secret", form.Text);
+                    Label label = Assert.Single(form.Controls.OfType<Label>(),
+                        item => item.Text.StartsWith("Connection: ", StringComparison.Ordinal));
+                    Assert.Equal($"Connection: {identity}", label.Text);
+                    Assert.DoesNotContain("secret", label.Text);
+                }
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
     [Fact]
     public void DemoTablesAreIndependentAndHaveColumnMetadata()
     {
@@ -42,7 +183,8 @@ public class OfflineDemoTests
                 Assert.False(Field<Button>(browser, "btnCommit").Enabled);
                 Assert.False(Field<Button>(browser, "btnApplyWhere").Enabled);
                 Assert.False(Field<TextBox>(browser, "txtWhereFilter").Enabled);
-                Assert.Contains("OFFLINE DEMO", browser.Text);
+                Assert.Equal("Table Browser - CUSTOMERS", browser.Text);
+                Assert.Contains("OFFLINE DEMO", Field<Label>(browser, "lblTableSummary").Text);
                 ToolStripMenuItem diagnostics = browser.MainMenuStrip!.Items
                     .OfType<ToolStripMenuItem>().Single(item => item.Text == "Diagnostics");
                 Assert.True(diagnostics.DropDownItems.OfType<ToolStripMenuItem>()
@@ -62,6 +204,7 @@ public class OfflineDemoTests
                 filter.Text = "Avery";
                 Assert.Single(customers.DefaultView.Cast<DataRowView>());
                 tables.SelectedIndex = 1;
+                Assert.Equal("Table Browser - ORDERS", browser.Text);
                 DataTable orders = Assert.IsType<DataTable>(grid.DataSource);
                 Assert.Equal("ORDERS", orders.TableName);
                 Assert.True(grid.ReadOnly);
@@ -115,6 +258,36 @@ public class OfflineDemoTests
                         BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(objects)).InnerException);
             }
 
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
+    public void WorksheetIsIndependentButClosesWithItsBrowser()
+    {
+        Exception? failure = null;
+        Thread thread = new Thread(() =>
+        {
+            try
+            {
+                using DatabaseBrowserForm browser = DatabaseBrowserForm.CreateDemo(() => { }, () => { });
+                browser.Show();
+                ToolStripMenuItem diagnostics = browser.MainMenuStrip!.Items
+                    .OfType<ToolStripMenuItem>().Single(item => item.Text == "Diagnostics");
+                diagnostics.DropDownItems.OfType<ToolStripMenuItem>()
+                    .Single(item => item.Text == "SQL Worksheet...").PerformClick();
+                SqlWorksheetForm worksheet = Assert.Single(Field<List<SqlWorksheetForm>>(browser, "openWorksheets"));
+                Assert.Null(worksheet.Owner);
+                browser.Close();
+                Assert.True(worksheet.IsDisposed);
+            }
             catch (Exception ex)
             {
                 failure = ex;

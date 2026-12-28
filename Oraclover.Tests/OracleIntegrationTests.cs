@@ -19,6 +19,17 @@ public sealed class OracleDatabaseFactAttribute : FactAttribute
 public class OracleIntegrationTests
 {
     [OracleDatabaseFact]
+    public void InvalidObjectsCanBeLoadedReadOnly()
+    {
+        string connectionString = Environment.GetEnvironmentVariable(
+            OracleDatabaseFactAttribute.ConnectionVariable)!;
+        using DataTable results = InvalidObjectsService.Load(connectionString);
+        foreach (string column in new[] { "OBJECT_NAME", "OBJECT_TYPE", "STATUS", "LINE", "POSITION", "ERROR_TEXT" })
+            Assert.True(results.Columns.Contains(column), $"Missing {column} column.");
+        Assert.All(results.Rows.Cast<DataRow>(), row => Assert.Equal("INVALID", row["STATUS"]));
+    }
+
+    [OracleDatabaseFact]
     public void WorksheetExecutesReadOnlyQueryWithoutStartingTransaction()
     {
         string connectionString = Environment.GetEnvironmentVariable(

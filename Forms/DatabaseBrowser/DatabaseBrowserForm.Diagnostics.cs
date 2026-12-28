@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Data;
 using System.Diagnostics;
 using System.Drawing;
-using System.Globalization;
 using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
@@ -63,12 +62,12 @@ namespace Oraclover
             {
                 SqlWorksheetForm worksheet = isDemoMode
                     ? SqlWorksheetForm.CreateDemo()
-                    : new SqlWorksheetForm(connectionString);
+                    : new SqlWorksheetForm(connectionString, connectionIdentity);
                 worksheet.Icon = Icon;
                 openWorksheets.Add(worksheet);
                 worksheet.FormClosed += (_, _) => openWorksheets.Remove(worksheet);
                 ThemeManager.Apply(worksheet, ThemeManager.CurrentProfile);
-                worksheet.Show(this);
+                worksheet.Show();
             };
             themeButton.Click += (_, _) =>
             {
@@ -82,19 +81,12 @@ namespace Oraclover
             {
                 DatabaseObjectsForm browser = isDemoMode
                     ? DatabaseObjectsForm.CreateDemo(Icon)
-                    : new DatabaseObjectsForm(connectionString, Icon);
+                    : new DatabaseObjectsForm(connectionString, Icon, connectionIdentity);
                 openObjectBrowsers.Add(browser);
                 browser.FormClosed += (_, _) => openObjectBrowsers.Remove(browser);
                 browser.Show(this);
             };
-            viewInvalidObjectsItem.Click += (_, _) => ShowDiagnostic(
-                "Invalid Objects",
-                "SELECT o.OBJECT_NAME, o.OBJECT_TYPE, o.STATUS, " +
-                "e.LINE, e.POSITION, e.TEXT AS ERROR_TEXT " +
-                "FROM USER_OBJECTS o " +
-                "LEFT JOIN USER_ERRORS e ON e.NAME = o.OBJECT_NAME AND e.TYPE = o.OBJECT_TYPE " +
-                "WHERE o.STATUS = 'INVALID' " +
-                "ORDER BY o.OBJECT_TYPE, o.OBJECT_NAME, e.SEQUENCE");
+            viewInvalidObjectsItem.Click += (_, _) => ShowInvalidObjects();
             recompileInvalidObjectsItem.Click += async (_, _) =>
                 await RecompileInvalidObjectsAsync(recompileInvalidObjectsItem);
             databaseLocksItem.Click += (_, _) => ShowDiagnostic(
@@ -288,6 +280,7 @@ namespace Oraclover
             if (MessageBox.Show(
                     this,
                     "Attempt to recompile all invalid objects owned by the connected user? " +
+                    "Oracle DDL commits implicitly and recompilation can affect dependent objects. " +
                     "Objects that still have compilation errors will remain invalid.",
                     "Recompile invalid objects",
                     MessageBoxButtons.YesNo,
@@ -302,27 +295,7 @@ namespace Oraclover
             try
             {
                 int remainingInvalidObjects = await Task.Run(() =>
-                {
-                    using OracleConnection connection =
-                        new OracleConnection(connectionString);
-                    connection.Open();
-                    using OracleCommand compileCommand = new OracleCommand(
-                        "BEGIN " +
-                        "DBMS_UTILITY.COMPILE_SCHEMA(" +
-                        "schema => USER, compile_all => FALSE, reuse_settings => TRUE); " +
-                        "END;",
-                        connection)
-                    {
-                        CommandTimeout = 0
-                    };
-                    compileCommand.ExecuteNonQuery();
-
-                    using OracleCommand countCommand = new OracleCommand(
-                        "SELECT COUNT(*) FROM USER_OBJECTS WHERE STATUS = 'INVALID'",
-                        connection);
-                    return Convert.ToInt32(
-                        countCommand.ExecuteScalar(), CultureInfo.InvariantCulture);
-                });
+                    InvalidObjectsService.RecompileAll(connectionString));
 
                 MessageBox.Show(
                     this,
@@ -335,15 +308,7 @@ namespace Oraclover
                     remainingInvalidObjects == 0
                         ? MessageBoxIcon.Information
                         : MessageBoxIcon.Warning);
-                ShowDiagnostic(
-                    "Invalid Objects",
-                    "SELECT o.OBJECT_NAME, o.OBJECT_TYPE, o.STATUS, " +
-                    "e.LINE, e.POSITION, e.TEXT AS ERROR_TEXT " +
-                    "FROM USER_OBJECTS o " +
-                    "LEFT JOIN USER_ERRORS e ON e.NAME = o.OBJECT_NAME " +
-                    "AND e.TYPE = o.OBJECT_TYPE " +
-                    "WHERE o.STATUS = 'INVALID' " +
-                    "ORDER BY o.OBJECT_TYPE, o.OBJECT_NAME, e.SEQUENCE");
+                ShowInvalidObjects();
             }
             catch (Exception ex)
             {
@@ -366,6 +331,23 @@ namespace Oraclover
                 }
             }
         }
+
+        private void ShowInvalidObjects()
+        {
+            InvalidObjectsForm window = new InvalidObjectsForm(
+                isDemoMode ? null : connectionString, connectionIdentity, Icon);
+            window.Show(this);
+        }
+
+        private Label CreateConnectionLabel() => new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 26,
+            Padding = new Padding(8, 0, 0, 0),
+            AutoEllipsis = true,
+            Text = $"Connection: {connectionIdentity}",
+            TextAlign = ContentAlignment.MiddleLeft
+        };
 
         private async void ShowDiagnostic(string title, string query)
         {
@@ -402,6 +384,7 @@ namespace Oraclover
             resultsWindow.Controls.Add(resultsGrid);
             resultsWindow.Controls.Add(progress);
             resultsWindow.Controls.Add(status);
+            resultsWindow.Controls.Add(CreateConnectionLabel());
             ThemeManager.Apply(resultsWindow, ThemeManager.CurrentProfile);
             Stopwatch elapsed = Stopwatch.StartNew();
             using System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 250 };

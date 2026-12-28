@@ -248,6 +248,7 @@ namespace Oraclover
                 Text = contents
             };
             contentsWindow.Controls.Add(contentTextBox);
+            contentsWindow.Controls.Add(CreateConnectionLabel());
             ThemeManager.Apply(contentsWindow, ThemeManager.CurrentProfile);
             contentsWindow.Show(this);
         }

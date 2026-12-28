@@ -29,6 +29,7 @@ internal sealed class SqlEditor : RichTextBox
     private List<SqlHighlightSpan>? pendingSpans;
     private List<SqlHighlightChange>? pendingChanges;
     private int pendingIndex;
+    public event EventHandler? ViewportChanged;
 
     public SqlEditor()
     {
@@ -38,7 +39,7 @@ internal sealed class SqlEditor : RichTextBox
         ScrollBars = RichTextBoxScrollBars.Both;
         WordWrap = false;
         AccessibleName = "SQL editor";
-        AccessibleDescription = "Enter one Oracle SQL statement. Press Control+Enter to run.";
+        AccessibleDescription = "Separate SQL statements with semicolons. Press Control+Enter to run the current statement.";
         highlightTimer.Tick += (_, _) =>
         {
             highlightTimer.Stop();
@@ -109,6 +110,8 @@ internal sealed class SqlEditor : RichTextBox
             return;
         }
         base.WndProc(ref m);
+        if (m.Msg is 0x00B6 or 0x0115 or 0x020A or 0x0114 or 0x0100 or 0x020E)
+            ViewportChanged?.Invoke(this, EventArgs.Empty);
         if (m.Msg == WmImeEndComposition)
         {
             composingText = false;

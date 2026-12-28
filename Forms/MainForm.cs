@@ -28,21 +28,21 @@ namespace Oraclover
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = true;
-            ClientSize = new Size(560, 280);
-            MinimumSize = new Size(576, 319);
+            ClientSize = new Size(560, 304);
+            MinimumSize = new Size(576, 343);
 
             Font headingFont = new Font(Font, FontStyle.Bold);
             Label heading = new Label
             {
                 AutoSize = true,
                 Font = headingFont,
-                Location = new Point(24, 22),
+                Location = new Point(24, 46),
                 Text = "Oraclover Main Window"
             };
             Label description = new Label
             {
                 AutoSize = false,
-                Location = new Point(24, 52),
+                Location = new Point(24, 76),
                 Size = new Size(512, 38),
                 Text = "Keep this window open to manage your database connection " +
                     "and browser windows."
@@ -50,42 +50,42 @@ namespace Oraclover
             connectionStatus = new Label
             {
                 AutoSize = false,
-                Location = new Point(24, 99),
+                Location = new Point(24, 123),
                 Size = new Size(512, 32),
                 TextAlign = ContentAlignment.MiddleLeft
             };
 
             openBrowserButton = new Button
             {
-                Location = new Point(24, 145),
+                Location = new Point(24, 169),
                 Size = new Size(245, 42),
                 Text = "Open browser window",
                 UseVisualStyleBackColor = true
             };
             disconnectButton = new Button
             {
-                Location = new Point(291, 145),
+                Location = new Point(291, 169),
                 Size = new Size(245, 42),
                 Text = "Disconnect and log in...",
                 UseVisualStyleBackColor = true
             };
             connectButton = new Button
             {
-                Location = new Point(24, 199),
+                Location = new Point(24, 223),
                 Size = new Size(245, 36),
                 Text = "Connect to database...",
                 UseVisualStyleBackColor = true
             };
             themeButton = new Button
             {
-                Location = new Point(291, 18),
+                Location = new Point(291, 42),
                 Size = new Size(245, 32),
                 Text = "Appearance...",
                 UseVisualStyleBackColor = true
             };
             Button exitButton = new Button
             {
-                Location = new Point(291, 199),
+                Location = new Point(291, 223),
                 Size = new Size(245, 36),
                 Text = "Close Oraclover",
                 UseVisualStyleBackColor = true
@@ -101,9 +101,38 @@ namespace Oraclover
             };
             exitButton.Click += (_, _) => Close();
             Shown += (_, _) => ShowLoginWindow();
-            Activated += (_, _) => BringToFront();
             FormClosing += MainForm_FormClosing;
 
+            MenuStrip menu = new MenuStrip();
+            ToolStripMenuItem windowMenu = new ToolStripMenuItem("Window");
+            windowMenu.DropDownItems.Add(new ToolStripMenuItem("No open windows") { Enabled = false });
+            windowMenu.DropDownOpening += (_, _) =>
+            {
+                windowMenu.DropDownItems.Clear();
+                int number = 0;
+                foreach (Form window in Application.OpenForms)
+                {
+                    if (window == this || !window.Visible || window.IsDisposed) continue;
+                    number++;
+                    ToolStripMenuItem item = new ToolStripMenuItem($"{number}. {window.Text.Replace("&", "&&")}")
+                    {
+                        Enabled = window.Enabled,
+                        BackColor = windowMenu.DropDown.BackColor,
+                        ForeColor = windowMenu.DropDown.ForeColor
+                    };
+                    item.Click += (_, _) =>
+                    {
+                        if (window.WindowState == FormWindowState.Minimized)
+                            window.WindowState = FormWindowState.Normal;
+                        window.Activate();
+                    };
+                    windowMenu.DropDownItems.Add(item);
+                }
+                if (windowMenu.DropDownItems.Count == 0)
+                    windowMenu.DropDownItems.Add(new ToolStripMenuItem("No open windows") { Enabled = false });
+            };
+            menu.Items.Add(windowMenu);
+            MainMenuStrip = menu;
             Controls.Add(heading);
             Controls.Add(description);
             Controls.Add(connectionStatus);
@@ -112,6 +141,7 @@ namespace Oraclover
             Controls.Add(connectButton);
             Controls.Add(themeButton);
             Controls.Add(exitButton);
+            Controls.Add(menu);
 
             Icon? applicationIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             if (applicationIcon != null) Icon = applicationIcon;
@@ -172,8 +202,8 @@ namespace Oraclover
             browser.StartPosition = FormStartPosition.CenterScreen;
             browserWindows.Add(browser);
             browser.FormClosed += (_, _) => browserWindows.Remove(browser);
-            browser.Activated += (_, _) => browser.BringToFront();
             browser.Show();
+            browser.Activate();
         }
 
         private void DisconnectAndLogin()
@@ -205,6 +235,9 @@ namespace Oraclover
         private void UpdateConnectionStatus()
         {
             bool isConnected = connectionString != null || isDemoMode;
+            Text = isConnected && connectionIdentity != null
+                ? $"Oraclover - Main Window - {connectionIdentity}"
+                : "Oraclover - Main Window";
             connectionStatus.Text = isDemoMode
                 ? "Offline demo - fictional data (no database connection)."
                 : isConnected

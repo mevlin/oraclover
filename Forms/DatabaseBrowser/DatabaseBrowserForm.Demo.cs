@@ -29,7 +29,7 @@ namespace Oraclover
             List<SortTerm> sort = requestedSort ??
                 (preserveFilters ? new List<SortTerm>(appliedSort) : new List<SortTerm>());
             DataTable table = DemoData.CreateTable(tableName);
-            currentTableName = tableName;
+            SetCurrentTableName(tableName);
             metadataRequestVersion++;
             hasMoreRows = false;
             totalRowCountPending = false;

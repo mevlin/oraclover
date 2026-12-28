@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Data;
 using System.Diagnostics;
 using System.Drawing;
@@ -20,6 +21,8 @@ namespace Oraclover
         private readonly DataGridView resultsGrid;
         private readonly Label statusLabel;
         private readonly Button runButton;
+        private readonly Button runAllButton;
+        private readonly SqlStatementGutter statementGutter;
         private readonly Button commitButton;
         private readonly Button rollbackButton;
         private readonly Button historyButton;
@@ -33,13 +36,19 @@ namespace Oraclover
         private bool closeAfterRollback;
 
         public SqlWorksheetForm(string connectionString)
-            : this(new WorksheetExecutor(connectionString))
+            : this(new WorksheetExecutor(connectionString), null)
         {
         }
 
-        internal static SqlWorksheetForm CreateDemo() => new SqlWorksheetForm(executor: null);
+        internal SqlWorksheetForm(string connectionString, string connectionIdentity)
+            : this(new WorksheetExecutor(connectionString), connectionIdentity)
+        {
+        }
 
-        private SqlWorksheetForm(WorksheetExecutor? executor)
+        internal static SqlWorksheetForm CreateDemo() =>
+            new SqlWorksheetForm(executor: null, "OFFLINE DEMO - fictional data");
+
+        private SqlWorksheetForm(WorksheetExecutor? executor, string? connectionIdentity)
         {
             worksheetExecutor = executor;
             Text = isDemoMode ? "SQL Worksheet - OFFLINE DEMO" : "SQL Worksheet";
@@ -58,16 +67,24 @@ namespace Oraclover
             {
                 Dock = DockStyle.Top,
                 Height = 22,
-                Text = "Enter one Oracle SQL statement (Ctrl+Enter to run):"
+                Text = "Separate statements with semicolons. Use a play button or Ctrl+Enter to run one."
             };
             Panel editorPanel = new Panel { Dock = DockStyle.Fill };
+            statementGutter = new SqlStatementGutter(sqlEditor);
             editorPanel.Controls.Add(sqlEditor);
+            editorPanel.Controls.Add(statementGutter);
             editorPanel.Controls.Add(editorLabel);
 
             runButton = new Button
             {
                 AutoSize = true,
-                Text = "Run SQL",
+                Text = "Run current",
+                UseVisualStyleBackColor = true
+            };
+            runAllButton = new Button
+            {
+                AutoSize = true,
+                Text = "Run all",
                 UseVisualStyleBackColor = true
             };
             commitButton = new Button
@@ -107,6 +124,7 @@ namespace Oraclover
                 WrapContents = false
             };
             commands.Controls.Add(runButton);
+            commands.Controls.Add(runAllButton);
             commands.Controls.Add(commitButton);
             commands.Controls.Add(rollbackButton);
             commands.Controls.Add(historyButton);
@@ -157,8 +175,24 @@ namespace Oraclover
             layout.Controls.Add(editorSplit, 0, 0);
             layout.Controls.Add(statusLabel, 0, 1);
             Controls.Add(layout);
+            if (connectionIdentity != null)
+            {
+                Label connectionLabel = new Label
+                {
+                    AutoEllipsis = true,
+                    Dock = DockStyle.Top,
+                    Height = 24,
+                    Padding = new Padding(6, 0, 0, 0),
+                    Text = $"Connection: {connectionIdentity}",
+                    TextAlign = ContentAlignment.MiddleLeft
+                };
+                Controls.Add(connectionLabel);
+            }
 
             runButton.Click += RunButton_Click;
+            runAllButton.Click += async (_, _) => await RunStatementsAsync(SqlStatementParser.Split(sqlEditor.Text));
+            statementGutter.RunStatement += async statement =>
+                await RunStatementsAsync(new[] { statement });
             commitButton.Click += CommitButton_Click;
             rollbackButton.Click += RollbackButton_Click;
             historyButton.Click += (_, _) => ShowSqlLibrary(false);
@@ -184,6 +218,8 @@ namespace Oraclover
                     "ORDER BY ORDER_DATE DESC";
                 sqlEditor.ReadOnly = true;
                 runButton.Enabled = false;
+                runAllButton.Enabled = false;
+                statementGutter.Enabled = false;
                 historyButton.Enabled = false;
                 favoritesButton.Enabled = false;
                 saveFavoriteButton.Enabled = false;
@@ -196,67 +232,91 @@ namespace Oraclover
 
         private async void RunButton_Click(object? sender, EventArgs e)
         {
-            if (isDemoMode) return;
-            if (busy) return;
-            string statement;
-            SqlStatementKind kind;
-            try
+            List<SqlStatementSpan> statements = SqlStatementParser.Split(sqlEditor.Text);
+            if (statements.Count == 0)
             {
-                statement = SqlStatementParser.Normalize(sqlEditor.Text);
-                kind = SqlStatementParser.Classify(statement);
-                if (kind == SqlStatementKind.TransactionControl)
-                {
-                    throw new InvalidOperationException(
-                        "Use the worksheet's Commit and Rollback buttons for transaction control.");
-                }
-                if (kind == SqlStatementKind.Ddl && executor.PendingTransaction != null)
-                    throw new InvalidOperationException(
-                        "Resolve pending DML with Commit or Rollback before running DDL. Oracle commits DDL implicitly.");
+                await RunStatementsAsync(statements);
+                return;
             }
-            catch (Exception ex)
+            int position = sqlEditor.SelectionStart;
+            SqlStatementSpan selected = statements[statements.Count - 1];
+            foreach (SqlStatementSpan statement in statements)
             {
-                AppErrorLog.Write(ex, "Executing SQL worksheet statement");
-                statusLabel.Text = "SQL failed.";
-                MessageBox.Show(this, $"Unable to run SQL: {ex.Message}", "SQL Worksheet",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (position < statement.End)
+                {
+                    selected = statement;
+                    break;
+                }
+            }
+            await RunStatementsAsync(new[] { selected });
+        }
+
+        private async Task RunStatementsAsync(IReadOnlyList<SqlStatementSpan> statements)
+        {
+            if (isDemoMode || busy) return;
+            if (statements.Count == 0)
+            {
+                MessageBox.Show(this, "Enter a SQL statement first.", "SQL Worksheet",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            if (kind == SqlStatementKind.Ddl && MessageBox.Show(this,
-                "Oracle commits DDL implicitly. This statement cannot be undone with Rollback. Continue?",
-                "Execute DDL", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
-                MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-
-            try
-            {
-                LocalDataStore.AddHistory(statement);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
-                or JsonException or NotSupportedException)
-            {
-                ReportLibraryError(ex);
-            }
-
+            int completed = 0;
             SetBusy(true, "Executing SQL");
             try
             {
-                (DataTable? results, int affected) = await Task.Run(() =>
-                    executor.ExecuteStatement(statement, kind));
-                resultsGrid.DataSource = results;
-                statusLabel.Text = kind switch
+                foreach (SqlStatementSpan span in statements)
                 {
-                    SqlStatementKind.Query => $"Query returned {results!.Rows.Count} row(s)." +
-                        (executor.PendingTransaction == null ? "" : " DML changes are still pending."),
-                    SqlStatementKind.Dml => $"{affected} row(s) affected. Changes are pending; commit or roll back.",
-                    _ => "DDL executed. Oracle committed it implicitly."
-                };
+                    string statement = SqlStatementParser.Normalize(span.Text);
+                    SqlStatementKind kind = SqlStatementParser.Classify(statement);
+                    if (kind == SqlStatementKind.TransactionControl)
+                        throw new InvalidOperationException(
+                            "Use the worksheet's Commit and Rollback buttons for transaction control.");
+                    if (kind == SqlStatementKind.Ddl && executor.PendingTransaction != null)
+                        throw new InvalidOperationException(
+                            "Resolve pending DML with Commit or Rollback before running DDL. Oracle commits DDL implicitly.");
+                    if (kind == SqlStatementKind.Ddl && MessageBox.Show(this,
+                        "Oracle commits DDL implicitly. This statement cannot be undone with Rollback. Continue?",
+                        "Execute DDL", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                        MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                    {
+                        statusLabel.Text = $"Run stopped after {completed} statement(s).";
+                        return;
+                    }
+
+                    try
+                    {
+                        LocalDataStore.AddHistory(statement);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                        or JsonException or NotSupportedException)
+                    {
+                        ReportLibraryError(ex);
+                    }
+
+                    (DataTable? results, int affected) = await Task.Run(() =>
+                        executor.ExecuteStatement(statement, kind));
+                    completed++;
+                    resultsGrid.DataSource = results;
+                    string result = kind switch
+                    {
+                        SqlStatementKind.Query => $"Query returned {results!.Rows.Count} row(s)." +
+                            (executor.PendingTransaction == null ? "" : " DML changes are still pending."),
+                        SqlStatementKind.Dml => $"{affected} row(s) affected. Changes are pending; commit or roll back.",
+                        _ => "DDL executed. Oracle committed it implicitly."
+                    };
+                    statusLabel.Text = statements.Count > 1
+                        ? $"{completed}/{statements.Count} statements executed. {result}"
+                        : result;
+                }
             }
             catch (Exception ex)
             {
                 AppErrorLog.Write(ex, "Executing SQL worksheet statement");
-                statusLabel.Text = "SQL failed.";
-                MessageBox.Show(this, $"Unable to run SQL: {ex.Message}", "SQL Worksheet",
+                MessageBox.Show(this, $"Unable to run statement {completed + 1}; " +
+                    $"{completed} statement(s) completed. {ex.Message}", "SQL Worksheet",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
+                statusLabel.Text = $"SQL failed after {completed} statement(s).";
             }
             finally
             {
@@ -310,6 +370,8 @@ namespace Oraclover
             busy = value;
             operationName = name;
             runButton.Enabled = !value;
+            runAllButton.Enabled = !value;
+            statementGutter.Enabled = !value;
             sqlEditor.ReadOnly = value;
             historyButton.Enabled = !value;
             favoritesButton.Enabled = !value;

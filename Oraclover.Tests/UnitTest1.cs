@@ -2,6 +2,53 @@ namespace Oraclover.Tests;
 
 public class SqlStatementParserTests
 {
+    [Fact]
+    public void SplitTracksStatementsAndIgnoresQuotedAndCommentedSemicolons()
+    {
+        string sql = "-- heading;\r\nSELECT q'[a; b]' FROM dual; /* next; */\n" +
+            "UPDATE t SET x = 'it''s; fine'; SELECT \"a;b\" FROM t; -- end;";
+
+        List<SqlStatementSpan> statements = SqlStatementParser.Split(sql);
+
+        Assert.Equal(3, statements.Count);
+        Assert.StartsWith("SELECT", sql.Substring(statements[0].Start));
+        Assert.StartsWith("UPDATE", sql.Substring(statements[1].Start));
+        Assert.StartsWith("SELECT", sql.Substring(statements[2].Start));
+        Assert.Equal("SELECT q'[a; b]' FROM dual", SqlStatementParser.Normalize(statements[0].Text).Split("\r\n")[1]);
+        Assert.Equal(SqlStatementKind.Dml, SqlStatementParser.Classify(statements[1].Text));
+        Assert.All(statements, s => Assert.Equal(';', sql[s.End - 1]));
+    }
+
+    [Fact]
+    public void SplitSkipsEmptySegmentsButKeepsUnterminatedCommentsForValidation()
+    {
+        Assert.Empty(SqlStatementParser.Split(" ; -- comment;\r\n ; /* comment */ "));
+        List<SqlStatementSpan> statements = SqlStatementParser.Split("SELECT 1 FROM dual; /* unterminated");
+        Assert.Equal(2, statements.Count);
+        Assert.Throws<InvalidOperationException>(() => SqlStatementParser.Classify(statements[1].Text));
+    }
+
+    [Fact]
+    public void SplitKeepsUnterminatedFinalStatementAndSameLineStatementsDistinct()
+    {
+        string sql = " SELECT 1 FROM dual; SELECT 2 FROM dual";
+        List<SqlStatementSpan> statements = SqlStatementParser.Split(sql);
+        Assert.Equal(2, statements.Count);
+        Assert.Equal("SELECT 2 FROM dual", statements[1].Text);
+        Assert.Equal(sql.Length, statements[1].End);
+        Assert.True(statements[0].End < statements[1].Start);
+    }
+
+    [Theory]
+    [InlineData("CREATE OR REPLACE PROCEDURE p AS BEGIN NULL; END;")]
+    [InlineData("CREATE /* comment */ OR REPLACE EDITIONABLE TRIGGER t BEFORE INSERT ON tab BEGIN NULL; END;")]
+    [InlineData("CREATE TYPE BODY t AS MEMBER PROCEDURE p IS BEGIN NULL; END; END;")]
+    public void SplitProceduralDdlIsRejectedBeforeItsFirstFragmentExecutes(string sql)
+    {
+        SqlStatementSpan first = SqlStatementParser.Split(sql)[0];
+        Assert.Throws<InvalidOperationException>(() => SqlStatementParser.Classify(first.Text));
+    }
+
     [Theory]
     [InlineData("SELECT * FROM employees", SqlStatementKind.Query)]
     [InlineData("  /* lead comment */ WITH x AS (SELECT 1 FROM dual) SELECT * FROM x;", SqlStatementKind.Query)]
@@ -99,6 +146,36 @@ public class SqlStatementParserTests
     {
         Assert.ThrowsAny<InvalidOperationException>(() =>
             SqlStatementParser.Classify(SqlStatementParser.Normalize(sql)));
+    }
+}
+
+public class InvalidObjectsServiceTests
+{
+    [Theory]
+    [InlineData("PROCEDURE", "ALTER PROCEDURE \"My\"\"Object\" COMPILE REUSE SETTINGS")]
+    [InlineData("FUNCTION", "ALTER FUNCTION \"My\"\"Object\" COMPILE REUSE SETTINGS")]
+    [InlineData("PACKAGE", "ALTER PACKAGE \"My\"\"Object\" COMPILE SPECIFICATION REUSE SETTINGS")]
+    [InlineData("PACKAGE BODY", "ALTER PACKAGE \"My\"\"Object\" COMPILE BODY REUSE SETTINGS")]
+    [InlineData("TYPE", "ALTER TYPE \"My\"\"Object\" COMPILE SPECIFICATION REUSE SETTINGS")]
+    [InlineData("TYPE BODY", "ALTER TYPE \"My\"\"Object\" COMPILE BODY REUSE SETTINGS")]
+    [InlineData("TRIGGER", "ALTER TRIGGER \"My\"\"Object\" COMPILE REUSE SETTINGS")]
+    [InlineData("VIEW", "ALTER VIEW \"My\"\"Object\" COMPILE")]
+    [InlineData("MATERIALIZED VIEW", "ALTER MATERIALIZED VIEW \"My\"\"Object\" COMPILE")]
+    [InlineData("SYNONYM", "ALTER SYNONYM \"My\"\"Object\" COMPILE")]
+    [InlineData("LIBRARY", "ALTER LIBRARY \"My\"\"Object\" COMPILE REUSE SETTINGS")]
+    public void BuildsSafelyQuotedCompileStatement(string type, string expected)
+    {
+        Assert.Equal(expected, InvalidObjectsService.BuildCompileStatement("My\"Object", type));
+    }
+
+    [Theory]
+    [InlineData("", "VIEW")]
+    [InlineData("OBJECT", "INDEX")]
+    [InlineData("OBJECT", "VIEW; DROP TABLE X")]
+    public void RejectsUnsupportedOrMissingObjectDetails(string name, string type)
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InvalidObjectsService.BuildCompileStatement(name, type));
     }
 }
 

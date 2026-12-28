@@ -4,7 +4,6 @@ using System.Data;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
-using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -205,11 +204,7 @@ namespace Oraclover
             tabTableView.HandleCreated += (_, _) => UpdateTabHeaderFill();
             Shown += (_, _) => UpdateTabHeaderFill();
 
-            Version? appVersion = Assembly.GetExecutingAssembly().GetName().Version;
-            string versionText = appVersion != null
-                ? $"{appVersion.Major}.{appVersion.Minor}.{appVersion.Build}"
-                : "";
-            Text = $"Oraclover {versionText} - {connectionIdentity}";
+            Text = "Table Browser";
 
             string iconPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "icon.ico");
             Icon? applicationIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -217,6 +212,7 @@ namespace Oraclover
             {
                 applicationIcon = new Icon(iconPath);
             }
+
             if (applicationIcon != null) Icon = applicationIcon;
 
             isConnected = false;
@@ -270,6 +266,12 @@ namespace Oraclover
                 reconnectTimer.Start();
                 ReconnectTimer_Tick(this, EventArgs.Empty);
             }
+        }
+
+        private void SetCurrentTableName(string tableName)
+        {
+            currentTableName = tableName;
+            Text = $"Table Browser - {tableName}";
         }
 
         private void InitializeTextEncodingSelector()
@@ -677,7 +679,7 @@ namespace Oraclover
 
         private static string QuoteIdentifier(string identifier)
         {
-            return $"\"{identifier.Replace("\"", "\"\"")}\"";
+            return OracleIdentifier.Quote(identifier);
         }
     }
 }

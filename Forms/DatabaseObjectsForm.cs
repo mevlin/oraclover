@@ -50,14 +50,19 @@ namespace Oraclover
         private int sourceRequestVersion;
 
         public DatabaseObjectsForm(string connectionString, Icon? icon)
-            : this(connectionString, icon, false)
+            : this(connectionString, icon, false, null)
+        {
+        }
+
+        internal DatabaseObjectsForm(string connectionString, Icon? icon, string connectionIdentity)
+            : this(connectionString, icon, false, connectionIdentity)
         {
         }
 
         internal static DatabaseObjectsForm CreateDemo(Icon? icon) =>
-            new DatabaseObjectsForm(null, icon, true);
+            new DatabaseObjectsForm(null, icon, true, "OFFLINE DEMO - fictional data");
 
-        private DatabaseObjectsForm(string? connectionString, Icon? icon, bool demo)
+        private DatabaseObjectsForm(string? connectionString, Icon? icon, bool demo, string? connectionIdentity)
         {
             if (!demo) ArgumentNullException.ThrowIfNull(connectionString);
             oracleConnectionString = connectionString;
@@ -162,6 +167,18 @@ namespace Oraclover
             layout.Controls.Add(objectSplit, 0, 2);
             layout.Controls.Add(statusLabel, 0, 3);
             Controls.Add(layout);
+            if (connectionIdentity != null)
+            {
+                Controls.Add(new Label
+                {
+                    AutoEllipsis = true,
+                    Dock = DockStyle.Top,
+                    Height = 24,
+                    Padding = new Padding(8, 0, 0, 0),
+                    Text = $"Connection: {connectionIdentity}",
+                    TextAlign = ContentAlignment.MiddleLeft
+                });
+            }
 
             typeFilter.SelectedIndexChanged += (_, _) => ApplyTypeFilter();
             objectsGrid.SelectionChanged += async (_, _) => await LoadSelectedDefinitionAsync();

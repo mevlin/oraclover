@@ -97,7 +97,7 @@ These screenshots show fictional data in the read-only offline demo.
 <details>
 <summary>SQL worksheet</summary>
 
-- Run one Oracle SQL statement at a time.
+- Write multiple semicolon-separated Oracle SQL statements. Use the play button beside a statement to run it, or **Run all** to execute them in order.
 - Highlight SQL keywords, string literals, and comments in the worksheet editor.
 - Drag the divider below the SQL editor to resize it relative to the results.
 - Query data with `SELECT` and `WITH` statements.
@@ -105,7 +105,7 @@ These screenshots show fictional data in the read-only offline demo.
 - Run DDL and return a warning before execution.
 - Commit or roll back pending DML from the worksheet.
 - Receive a warning if uncommitted DML is pending when the worksheet is closed.
-- Run statements with **Ctrl+Enter**, browse up to 200 recent statements, and save favorite statements.
+- Run the statement at the caret with **Ctrl+Enter**, browse up to 200 recent statements, and save favorites.
 - SQL execution and worksheet commit/rollback run in the background. The worksheet shows elapsed time while an operation is running.
 - History and favorites can be loaded back into the editor or removed; loading asks before replacing existing editor text.
 
@@ -140,11 +140,13 @@ The **Diagnostics** menu includes:
 
 - SQL Worksheet
 - Copy Load Timing Report (copies recent table, row-fetch, metadata-tab, grid-binding, column-sizing, visible time to first paint, and cell-formatting timings to the clipboard)
-- Invalid Objects (view compilation errors or recompile invalid objects in the connected user's schema)
+- Invalid Objects (view and refresh compilation errors, or recompile the selected object or all invalid objects in the connected user's schema)
 - Blocking Sessions
 - Current User Sessions
 
 To collect load timings, select the slow table and visit the **Columns**, **Constraints**, **Triggers**, **Indexes**, and **Details** tabs that are slow; metadata tabs load the first time they are opened for a table. Then select **Diagnostics > Copy Load Timing Report** and paste the report into your support message. The report shows the slowest recent operations first, with elapsed milliseconds and row/column counts where available. It includes table names to identify the affected object, but does not include credentials, connection strings, SQL text, or filters.
+
+Single-object recompilation supports procedures, functions, packages and bodies, triggers, types and bodies, views, materialized views, synonyms, and libraries. Other object types are reported as unsupported. Recompilation can affect dependencies and Oracle DDL commits implicitly.
 
 </details>
 
@@ -159,7 +161,11 @@ To collect load timings, select the slow table and visit the **Columns**, **Cons
 - The active theme is stored separately in `%APPDATA%\Oraclover\theme.json`, so existing custom settings remain available. The removed legacy preset is replaced by Light if its unmodified settings were saved.
 - Toggle **View > Monospace data grid** to use a fixed-width font for all table data cells, including character and date columns; the setting stays active while switching tables in that browser window.
 - Open a separate browser window.
+- Browser titles identify the window as a table browser and show the currently loaded table.
+- The main window title shows the connection identity, which is also displayed inside database-related windows. Connection identities omit passwords.
 - Open and manage multiple SQL worksheets and object browsers.
+- SQL worksheets and their browser windows can be brought forward independently.
+- Use the main window's **Window** menu to bring an open Oraclover window forward.
 
 </details>
 
@@ -354,7 +360,7 @@ Oraclover requests a background garbage collection every five seconds to reclaim
 
 ## SQL worksheet behavior
 
-The worksheet accepts a single SQL statement and removes a trailing semicolon before execution.
+The worksheet accepts semicolon-separated SQL statements and removes their terminators before execution.
 DDL statements implicitly commit in Oracle.
 
 <details>
@@ -369,7 +375,7 @@ Supported statement categories:
 | DDL | `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, and others | Oracle commits implicitly |
 | Transaction control | `COMMIT`, `ROLLBACK` | Rejected; use the worksheet buttons instead |
 
-The worksheet does not execute multiple statements or Oracle SQL scripts.
+**Run all** executes statements in order and stops at the first error or declined DDL warning. The grid displays the last statement's results. DML remains pending until explicitly committed or rolled back; DDL cannot run while DML is pending. PL/SQL blocks and SQL*Plus scripts are not supported.
 
 While a statement or transaction is running, its worksheet remains visible but prevents further commands or closing until the operation completes. The progress indicator is indeterminate: Oracle does not provide a reliable percentage or remaining time for arbitrary SQL. Table commits also run in the background and temporarily disable that browser window. Large result sets still have to be bound and displayed by Windows Forms and can affect responsiveness.
 

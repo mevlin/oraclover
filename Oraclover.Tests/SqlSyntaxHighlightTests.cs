@@ -301,6 +301,109 @@ public class SqlSyntaxHighlightTests
     }
 
     [Fact]
+    public void StatementGutterRunsTheClickedStatementAndTracksEdits()
+    {
+        Exception? failure = null;
+        Thread thread = new Thread(() =>
+        {
+            try
+            {
+                using Form form = new Form { Size = new Size(500, 300) };
+                using SqlEditor editor = new SqlEditor { Dock = DockStyle.Fill };
+                using SqlStatementGutter gutter = new SqlStatementGutter(editor);
+                form.Controls.Add(editor);
+                form.Controls.Add(gutter);
+                form.Show();
+                editor.Text = "SELECT 1 FROM dual; SELECT 2 FROM dual;\nDELETE FROM t";
+                Application.DoEvents();
+
+                Assert.Equal(3, gutter.Controls.Count);
+                Button first = Assert.IsAssignableFrom<Button>(gutter.Controls[0]);
+                Button second = Assert.IsAssignableFrom<Button>(gutter.Controls[1]);
+                Button third = Assert.IsAssignableFrom<Button>(gutter.Controls[2]);
+                Assert.True(second.Left > first.Left);
+                Assert.True(third.Top > first.Top);
+                SqlStatementSpan? clicked = null;
+                gutter.RunStatement += statement => clicked = statement;
+                second.PerformClick();
+                Assert.Equal("SELECT 2 FROM dual", clicked!.Value.Text);
+
+                editor.Text = "SELECT 3 FROM dual";
+                Assert.Single(gutter.Controls.Cast<Control>());
+
+                editor.Text = string.Concat(Enumerable.Repeat("SELECT 1 FROM dual;\n", 50));
+                editor.Select(0, 0);
+                SendMessage(editor.Handle, 0x00B6, IntPtr.Zero, new IntPtr(20));
+                Application.DoEvents();
+                Assert.False(gutter.Controls[0].Visible);
+                Assert.True(gutter.Controls[20].Visible);
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
+    public void StatementGutterPlayIconFitsWithinLineAtDifferentFontSizes()
+    {
+        Exception? failure = null;
+        Thread thread = new Thread(() =>
+        {
+            try
+            {
+                using Form form = new Form { Size = new Size(500, 300) };
+                using SqlEditor editor = new SqlEditor { Dock = DockStyle.Fill };
+                using SqlStatementGutter gutter = new SqlStatementGutter(editor);
+                form.Controls.Add(editor);
+                form.Controls.Add(gutter);
+                form.Show();
+                editor.Text = "SELECT 1 FROM dual;\nSELECT 2 FROM dual";
+                foreach (float fontSize in new[] { 9F, 18F })
+                {
+                    using Font font = new Font("Consolas", fontSize);
+                    editor.Font = font;
+                    Application.DoEvents();
+                    Button first = Assert.IsAssignableFrom<Button>(gutter.Controls[0]);
+                    Button second = Assert.IsAssignableFrom<Button>(gutter.Controls[1]);
+                    Assert.Equal(first.Width, first.Height);
+                    Assert.True(first.Height <= editor.Font.Height);
+                    Assert.True(first.Bottom <= second.Top,
+                        $"Font {fontSize}: first {first.Bounds}, second {second.Bounds}, editor font height {editor.Font.Height}.");
+
+                    first.ForeColor = Color.Magenta;
+                    first.BackColor = Color.White;
+                    using Bitmap bitmap = new Bitmap(first.Width, first.Height);
+                    first.DrawToBitmap(bitmap, first.ClientRectangle);
+                    var pixels = new List<Point>();
+                    for (int y = 0; y < bitmap.Height; y++)
+                        for (int x = 0; x < bitmap.Width; x++)
+                            if (bitmap.GetPixel(x, y).ToArgb() == Color.Magenta.ToArgb())
+                                pixels.Add(new Point(x, y));
+                    Assert.NotEmpty(pixels);
+                    Assert.All(pixels, p =>
+                        Assert.True(p.X > 0 && p.X < bitmap.Width - 1 &&
+                            p.Y > 0 && p.Y < bitmap.Height - 1));
+                    Assert.True(pixels.Max(p => p.Y) - pixels.Min(p => p.Y) + 1 <= first.Height * 3 / 5);
+                }
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
     public void WorksheetEditorCanBeResizedWithSplitter()
     {
         Exception? failure = null;

@@ -422,6 +422,7 @@ namespace Oraclover
             contentsWindow.Controls.Add(viewOptions);
             contentsWindow.Controls.Add(sizeLabel);
             contentsWindow.Controls.Add(actionButtons);
+            contentsWindow.Controls.Add(CreateConnectionLabel());
             ThemeManager.Apply(contentsWindow, ThemeManager.CurrentProfile);
             contentsWindow.Show(this);
             if (preview.IsText)

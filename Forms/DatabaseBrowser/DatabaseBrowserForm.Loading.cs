@@ -214,7 +214,7 @@ namespace Oraclover
                     cancellationToken.ThrowIfCancellationRequested();
                     return;
                 }
-                currentTableName = tableName;
+                SetCurrentTableName(tableName);
                 metadataRequestVersion++;
                 hasMoreRows = loaded.HasMoreRows;
                 exactTableRowCount = hasMoreRows ? null : loaded.Table.Rows.Count;
