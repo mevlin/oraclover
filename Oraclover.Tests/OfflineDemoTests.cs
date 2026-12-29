@@ -9,6 +9,131 @@ namespace Oraclover.Tests;
 public class OfflineDemoTests
 {
     [Fact]
+    public void OfflineDemoEntryIsLimitedToDebugBuilds()
+    {
+        Exception? failure = null;
+        Thread thread = new Thread(() =>
+        {
+            try
+            {
+                using LoginForm login = new LoginForm();
+#if DEBUG
+                Assert.Contains(login.Controls.OfType<Button>(), button => button.Text == "Offline demo");
+#else
+                Assert.DoesNotContain(login.Controls.OfType<Button>(), button => button.Text == "Offline demo");
+#endif
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Theory]
+    [InlineData("1", "107", "4281", true)]
+    [InlineData("0", "107", "4281", false)]
+    [InlineData("1", "-1", "4281", false)]
+    [InlineData("1", "107", "4281' IMMEDIATE", false)]
+    [InlineData(null, "107", "4281", false)]
+    public void OracleSessionIdentityRejectsInvalidValues(
+        string? instance, string sid, string serial, bool valid)
+    {
+        Assert.Equal(valid, OracleSessionIdentity.TryCreate(instance, sid, serial, out var session));
+        if (valid)
+            Assert.Equal("ALTER SYSTEM KILL SESSION '107,4281,@1' IMMEDIATE", session.KillCommand);
+    }
+
+    [Fact]
+    public void DemoBlockingSessionsShowSqlButCannotKillSessions()
+    {
+        Exception? failure = null;
+        Thread thread = new Thread(() =>
+        {
+            try
+            {
+                using DatabaseBrowserForm browser = DatabaseBrowserForm.CreateDemo(() => { }, () => { });
+                browser.Show();
+                ToolStripMenuItem diagnostics = browser.MainMenuStrip!.Items.OfType<ToolStripMenuItem>()
+                    .Single(item => item.Text == "Diagnostics");
+                diagnostics.DropDownItems.OfType<ToolStripMenuItem>()
+                    .Single(item => item.Text == "Blocking Sessions").PerformClick();
+                Form window = Assert.Single(browser.OwnedForms, form => form.Text.StartsWith("Blocking Sessions"));
+                Application.DoEvents();
+                DataGridView grid = Assert.Single(window.Controls.OfType<DataGridView>());
+                Assert.NotNull(grid.DataSource);
+                Assert.False(Assert.IsType<DataGridViewTextBoxColumn>(grid.Columns["BLOCKING_SQL"]).Visible);
+                FlowLayoutPanel commands = Assert.Single(window.Controls.OfType<FlowLayoutPanel>());
+                Assert.True(grid.Top >= commands.Bottom);
+                Assert.False(commands.Controls.OfType<Button>()
+                    .Single(button => button.Text == "Kill blocking session...").Enabled);
+                Panel details = Assert.Single(window.Controls.OfType<Panel>(),
+                    panel => panel.Controls.OfType<TextBox>().Any());
+                Assert.True(grid.Bottom <= details.Top);
+                TextBox sql = Assert.Single(details.Controls.OfType<TextBox>());
+                Assert.Contains("UPDATE orders", sql.Text);
+                Assert.Contains("not necessarily", sql.Text);
+                window.Close();
+                browser.Close();
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
+    public void DemoCurrentUserSessionsAllowMultipleSelectionButCannotKill()
+    {
+        Exception? failure = null;
+        Thread thread = new Thread(() =>
+        {
+            try
+            {
+                using DatabaseBrowserForm browser = DatabaseBrowserForm.CreateDemo(() => { }, () => { });
+                browser.Show();
+                ToolStripMenuItem diagnostics = browser.MainMenuStrip!.Items.OfType<ToolStripMenuItem>()
+                    .Single(item => item.Text == "Diagnostics");
+                diagnostics.DropDownItems.OfType<ToolStripMenuItem>()
+                    .Single(item => item.Text == "Current User Sessions").PerformClick();
+                Form window = Assert.Single(browser.OwnedForms, form => form.Text.StartsWith("Current User Sessions"));
+                Application.DoEvents();
+                DataGridView grid = Assert.Single(window.Controls.OfType<DataGridView>());
+                Assert.True(grid.MultiSelect);
+                grid.ClearSelection();
+                grid.Rows[0].Selected = true;
+                grid.Rows[1].Selected = true;
+                Assert.True(DatabaseBrowserForm.TryGetSelectedUserSessions(grid, out var selected));
+                Assert.Equal(2, selected.Count);
+                Assert.Contains(new OracleSessionIdentity(1, 107, 4281), selected);
+                Assert.Contains(new OracleSessionIdentity(1, 124, 1357), selected);
+                FlowLayoutPanel commands = Assert.Single(window.Controls.OfType<FlowLayoutPanel>());
+                Assert.True(grid.Top >= commands.Bottom);
+                window.ClientSize = new System.Drawing.Size(850, 450);
+                Application.DoEvents();
+                Assert.True(grid.Top >= commands.Bottom);
+                Assert.False(commands.Controls.OfType<Button>()
+                    .Single(button => button.Text == "Kill selected sessions...").Enabled);
+                DataTable data = Assert.IsType<DataTable>(grid.DataSource);
+                data.Rows[1]["SERIAL#"] = DBNull.Value;
+                Assert.False(DatabaseBrowserForm.TryGetSelectedUserSessions(grid, out _));
+                grid.ClearSelection();
+                Assert.False(DatabaseBrowserForm.TryGetSelectedUserSessions(grid, out _));
+                window.Close();
+                browser.Close();
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
     public void MainWindowMenuCanOpenBeforeItsWindowListIsPopulated()
     {
         Exception? failure = null;

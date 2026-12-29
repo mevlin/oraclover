@@ -328,8 +328,21 @@ public class SqlSyntaxHighlightTests
                 second.PerformClick();
                 Assert.Equal("SELECT 2 FROM dual", clicked!.Value.Text);
 
+                editor.Select(editor.Text.IndexOf("2", StringComparison.Ordinal), 1);
+                editor.SelectedText = "42";
+                Assert.Same(first, gutter.Controls[0]);
+                Assert.Same(second, gutter.Controls[1]);
+                Assert.Same(third, gutter.Controls[2]);
+                second.PerformClick();
+                Assert.Equal("SELECT 42 FROM dual", clicked!.Value.Text);
+
                 editor.Text = "SELECT 3 FROM dual";
                 Assert.Single(gutter.Controls.Cast<Control>());
+                Assert.Same(first, gutter.Controls[0]);
+                Assert.True(second.IsDisposed);
+                Assert.True(third.IsDisposed);
+                first.PerformClick();
+                Assert.Equal("SELECT 3 FROM dual", clicked!.Value.Text);
 
                 editor.Text = string.Concat(Enumerable.Repeat("SELECT 1 FROM dual;\n", 50));
                 editor.Select(0, 0);

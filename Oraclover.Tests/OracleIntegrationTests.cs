@@ -19,6 +19,39 @@ public sealed class OracleDatabaseFactAttribute : FactAttribute
 public class OracleIntegrationTests
 {
     [OracleDatabaseFact]
+    public void CurrentUserSessionsHaveValidSessionIdentities()
+    {
+        string connectionString = Environment.GetEnvironmentVariable(
+            OracleDatabaseFactAttribute.ConnectionVariable)!;
+        using OracleConnection connection = new OracleConnection(connectionString);
+        connection.Open();
+        using OracleCommand command = new OracleCommand(BlockingSessionsService.CurrentUserSessionsQuery, connection);
+        using OracleDataReader reader = command.ExecuteReader();
+        using DataTable results = new DataTable();
+        results.Load(reader);
+        Assert.NotEmpty(results.Rows.Cast<DataRow>());
+        Assert.All(results.Rows.Cast<DataRow>(), row =>
+            Assert.True(OracleSessionIdentity.TryCreate(row["INSTANCE_ID"], row["SID"], row["SERIAL#"], out _)));
+    }
+
+    [OracleDatabaseFact]
+    public void BlockingSessionQueryReturnsExpectedColumns()
+    {
+        string connectionString = Environment.GetEnvironmentVariable(
+            OracleDatabaseFactAttribute.ConnectionVariable)!;
+        using OracleConnection connection = new OracleConnection(connectionString);
+        connection.Open();
+        using OracleCommand command = new OracleCommand(BlockingSessionsService.Query, connection);
+        using OracleDataReader reader = command.ExecuteReader();
+        using DataTable results = new DataTable();
+        results.Load(reader);
+        foreach (string column in new[] { "BLOCKING_INSTANCE", "BLOCKING_SID", "BLOCKING_SERIAL",
+            "BLOCKING_SQL_ID", "BLOCKING_SQL_SOURCE", "BLOCKING_SQL" })
+            Assert.True(results.Columns.Contains(column), $"Missing {column} column.");
+        Assert.Equal(typeof(string), results.Columns["BLOCKING_SQL"]!.DataType);
+    }
+
+    [OracleDatabaseFact]
     public void InvalidObjectsCanBeLoadedReadOnly()
     {
         string connectionString = Environment.GetEnvironmentVariable(

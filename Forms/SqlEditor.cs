@@ -29,6 +29,7 @@ internal sealed class SqlEditor : RichTextBox
     private List<SqlHighlightSpan>? pendingSpans;
     private List<SqlHighlightChange>? pendingChanges;
     private int pendingIndex;
+    internal bool ApplyingHighlight => applyingHighlight;
     public event EventHandler? ViewportChanged;
 
     public SqlEditor()

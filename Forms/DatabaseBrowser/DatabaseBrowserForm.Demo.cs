@@ -234,17 +234,22 @@ namespace Oraclover
                         "PL/SQL: example compilation message");
                     break;
                 case "Blocking Sessions":
-                    foreach (string name in new[] { "WAITING_SID", "WAITING_USER", "BLOCKING_SID",
-                        "BLOCKING_USER", "EVENT", "SECONDS_IN_WAIT" }) table.Columns.Add(name, typeof(string));
-                    table.Rows.Add("124", "DEMO_USER", "107", "DEMO_USER", "enq: TX - row lock contention", "18");
+                    foreach (string name in new[] { "WAITING_INSTANCE", "WAITING_SID", "WAITING_SERIAL",
+                        "WAITING_USER", "BLOCKING_INSTANCE", "BLOCKING_SID", "BLOCKING_SERIAL",
+                        "BLOCKING_USER", "EVENT", "SECONDS_IN_WAIT", "WAITING_SQL_ID",
+                        "BLOCKING_SQL_ID", "BLOCKING_SQL_SOURCE", "BLOCKING_SQL" })
+                        table.Columns.Add(name, typeof(string));
+                    table.Rows.Add("1", "124", "1357", "DEMO_USER", "1", "107", "4281", "DEMO_USER",
+                        "enq: TX - row lock contention", "18", "example_wait", "example_block",
+                        "Previous", "UPDATE orders SET status = 'PENDING' WHERE order_id = 5020");
                     break;
                 case "Current User Sessions":
-                    foreach (string name in new[] { "SID", "SERIAL#", "USERNAME", "STATUS", "LOGON_TIME",
-                        "MACHINE", "PROGRAM", "EVENT" }) table.Columns.Add(name, typeof(string));
-                    table.Rows.Add("107", "4281", "DEMO_USER", "ACTIVE", "2025-03-10 09:00",
-                        "DEMO-WORKSTATION", "Oraclover", "SQL*Net message from client");
-                    table.Rows.Add("124", "1357", "DEMO_USER", "INACTIVE", "2025-03-10 09:05",
-                        "DEMO-WORKSTATION", "Sample application", "SQL*Net message from client");
+                    foreach (string name in new[] { "INSTANCE_ID", "SID", "SERIAL#", "USERNAME", "STATUS", "LOGON_TIME",
+                        "MACHINE", "PROGRAM", "SQL_ID", "EVENT" }) table.Columns.Add(name, typeof(string));
+                    table.Rows.Add("1", "107", "4281", "DEMO_USER", "ACTIVE", "2025-03-10 09:00",
+                        "DEMO-WORKSTATION", "Oraclover", "example_sql", "SQL*Net message from client");
+                    table.Rows.Add("1", "124", "1357", "DEMO_USER", "INACTIVE", "2025-03-10 09:05",
+                        "DEMO-WORKSTATION", "Sample application", "", "SQL*Net message from client");
                     break;
                 default:
                     table.Dispose();

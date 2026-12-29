@@ -24,21 +24,28 @@ internal sealed class SqlStatementGutter : Panel
         editor.Resize += (_, _) => PositionButtons();
         editor.FontChanged += (_, _) => PositionButtons();
         editor.HandleCreated += (_, _) => PositionButtons();
-        editor.SelectionChanged += (_, _) => PositionButtons();
+        editor.SelectionChanged += (_, _) =>
+        {
+            if (!editor.ApplyingHighlight) PositionButtons();
+        };
         Rebuild();
     }
 
     private void Rebuild()
     {
-        foreach (Button button in buttons) button.Dispose();
-        buttons.Clear();
         statements = SqlStatementParser.Split(editor.Text);
-        for (int i = 0; i < statements.Count; i++)
+        while (buttons.Count > statements.Count)
         {
-            int index = i;
+            int last = buttons.Count - 1;
+            buttons[last].Dispose();
+            buttons.RemoveAt(last);
+        }
+        while (buttons.Count < statements.Count)
+        {
+            int index = buttons.Count;
             Button button = new PlayButton
             {
-                AccessibleName = $"Run SQL statement {i + 1}",
+                AccessibleName = $"Run SQL statement {index + 1}",
                 TabStop = true,
                 FlatStyle = FlatStyle.Flat,
                 BackColor = editor.BackColor,
@@ -46,7 +53,7 @@ internal sealed class SqlStatementGutter : Panel
                 UseVisualStyleBackColor = false
             };
             button.FlatAppearance.BorderSize = 0;
-            toolTip.SetToolTip(button, $"Run statement {i + 1}");
+            toolTip.SetToolTip(button, $"Run statement {index + 1}");
             button.Click += (_, _) => RunStatement?.Invoke(statements[index]);
             buttons.Add(button);
             Controls.Add(button);

@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>obj\test-build\</BaseIntermediateOutputPath>
+    <BaseOutputPath>obj\test-build\build-output\</BaseOutputPath>
+  </PropertyGroup>
+  <Import Project="Oraclover.csproj" />
+  <ItemGroup>
+    <Compile Remove="obj\**\*.cs" />
+  </ItemGroup>
+  <Target Name="CopyReleaseExe" />
+</Project>

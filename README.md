@@ -8,7 +8,7 @@ Oraclover is a Windows desktop client for browsing Oracle databases, running SQL
 editing table data, and exporting results to CSV.
 
 Built with C# and Windows Forms on .NET 10, using Oracle Managed Data Access
-(ODP.NET Core). An offline demo is available without a database.
+(ODP.NET Core). An offline demo is available in development builds without a database.
 
 **AI disclosure:** Oraclover was developed mostly with AI assistance using GitHub Copilot. I do not claim that I wrote the code myself.
 
@@ -144,6 +144,21 @@ The **Diagnostics** menu includes:
 - Blocking Sessions
 - Current User Sessions
 
+Blocking Sessions shows the blocker's current SQL, or its previous SQL when idle,
+if Oracle still has the text in its shared SQL area. This is not necessarily the
+statement that acquired the lock. Viewing it requires access to `GV$SESSION` and
+`GV$SQLAREA`. Select a blocker and choose **Kill blocking session...** to request
+termination after confirmation; this requires Oracle's `ALTER SYSTEM` privilege.
+Uncommitted work is rolled back, which can take time. The list is checked again
+before the request, but session state can change concurrently.
+
+In **Current User Sessions**, use Ctrl-click or Shift-click to select one or
+more rows, then choose **Kill selected sessions...**. Review the session list
+and confirm; results are reported for each session. Killing requires access to
+`GV$SESSION` and the `ALTER SYSTEM` privilege. It disconnects clients and rolls
+back uncommitted work, including any selected Oraclover sessions. The session
+identity and connected user are checked again before each request.
+
 To collect load timings, select the slow table and visit the **Columns**, **Constraints**, **Triggers**, **Indexes**, and **Details** tabs that are slow; metadata tabs load the first time they are opened for a table. Then select **Diagnostics > Copy Load Timing Report** and paste the report into your support message. The report shows the slowest recent operations first, with elapsed milliseconds and row/column counts where available. It includes table names to identify the affected object, but does not include credentials, connection strings, SQL text, or filters.
 
 Single-object recompilation supports procedures, functions, packages and bodies, triggers, types and bodies, views, materialized views, synonyms, and libraries. Other object types are reported as unsupported. Recompilation can affect dependencies and Oracle DDL commits implicitly.
@@ -195,9 +210,9 @@ Network access and credentials are not required for the offline demo.
 5. Select **Login**.
 
 <details>
-<summary>Try the offline demo</summary>
+<summary>Try the offline demo in a development build</summary>
 
-To explore without Oracle, select **Offline demo** on the login screen. The
+In a Debug build, select **Offline demo** on the login screen to explore without Oracle. The
 clearly labeled demo contains fictional data and is read-only. You can browse,
 search, sort, inspect table metadata, and export the example data. The worksheet,
 object browser, and diagnostics show fixed fictional examples; SQL execution,
@@ -262,6 +277,20 @@ Requirements:
 </details>
 
 ### Publish a single-file executable
+
+For a local test build without updating `.releases`, run from the project directory:
+
+```powershell
+dotnet publish .\Oraclover.TestBuild.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=false -o .\obj\test-build\publish
+New-Item -ItemType Directory -Force .\bin\test-build | Out-Null
+Copy-Item .\obj\test-build\publish\Oraclover.exe .\bin\test-build\Oraclover.exe -Force
+Copy-Item .\obj\test-build\publish\Oraclover.pdb .\bin\test-build\Oraclover.pdb -Force
+if (-not (Test-Path .\bin\test-build\themes)) {
+    Copy-Item .\obj\test-build\publish\themes .\bin\test-build\themes -Recurse
+}
+```
+
+This keeps existing test-build themes and requires the .NET 10 Desktop Runtime.
 
 <details>
 <summary>Show publishing instructions</summary>

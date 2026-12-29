@@ -90,22 +90,9 @@ namespace Oraclover
             recompileInvalidObjectsItem.Click += async (_, _) =>
                 await RecompileInvalidObjectsAsync(recompileInvalidObjectsItem);
             databaseLocksItem.Click += (_, _) => ShowDiagnostic(
-                "Blocking Sessions",
-                "SELECT w.SID AS WAITING_SID, w.SERIAL# AS WAITING_SERIAL, " +
-                "w.USERNAME AS WAITING_USER, b.SID AS BLOCKING_SID, " +
-                "b.SERIAL# AS BLOCKING_SERIAL, b.USERNAME AS BLOCKING_USER, " +
-                "w.EVENT, w.SECONDS_IN_WAIT, w.SQL_ID " +
-                "FROM V$SESSION w " +
-                "LEFT JOIN V$SESSION b ON b.SID = w.BLOCKING_SESSION " +
-                "WHERE w.BLOCKING_SESSION IS NOT NULL " +
-                "ORDER BY w.SECONDS_IN_WAIT DESC");
+                "Blocking Sessions", BlockingSessionsService.Query, blockingSessions: true);
             sessionsItem.Click += (_, _) => ShowDiagnostic(
-                "Current User Sessions",
-                "SELECT SID, SERIAL#, USERNAME, STATUS, LOGON_TIME, MACHINE, " +
-                "PROGRAM, SQL_ID, EVENT " +
-                "FROM V$SESSION " +
-                "WHERE USERNAME = SYS_CONTEXT('USERENV', 'SESSION_USER') " +
-                "ORDER BY LOGON_TIME DESC");
+                "Current User Sessions", BlockingSessionsService.CurrentUserSessionsQuery, currentUserSessions: true);
             copyLoadTimingReportItem.Click += (_, _) => CopyLoadTimingReport();
             openErrorLogItem.Click += (_, _) =>
             {
@@ -349,7 +336,8 @@ namespace Oraclover
             TextAlign = ContentAlignment.MiddleLeft
         };
 
-        private async void ShowDiagnostic(string title, string query)
+        private async void ShowDiagnostic(string title, string query, bool blockingSessions = false,
+            bool currentUserSessions = false)
         {
             Form resultsWindow = new Form
             {
@@ -379,53 +367,319 @@ namespace Oraclover
                 AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.DisplayedCells,
                 Dock = DockStyle.Fill,
                 ReadOnly = true,
+                MultiSelect = currentUserSessions,
                 SelectionMode = DataGridViewSelectionMode.FullRowSelect
             };
+            Button refreshButton = new Button { Text = "Refresh", AutoSize = true };
+            Button killButton = new Button
+            {
+                Text = currentUserSessions ? "Kill selected sessions..." : "Kill blocking session...",
+                AutoSize = true,
+                Enabled = false
+            };
+            TextBox sqlText = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Both,
+                WordWrap = false
+            };
+            bool busy = false;
+            OracleSessionIdentity? SelectedSession()
+            {
+                if (resultsGrid.CurrentRow?.DataBoundItem is not DataRowView row) return null;
+                return OracleSessionIdentity.TryCreate(
+                    row["BLOCKING_INSTANCE"], row["BLOCKING_SID"], row["BLOCKING_SERIAL"],
+                    out OracleSessionIdentity session) ? session : null;
+            }
+            void UpdateSelection()
+            {
+                if (currentUserSessions)
+                {
+                    killButton.Enabled = !busy && !isDemoMode &&
+                        TryGetSelectedUserSessions(resultsGrid, out _);
+                    return;
+                }
+                if (!blockingSessions) return;
+                if (resultsGrid.CurrentRow?.DataBoundItem is DataRowView row)
+                {
+                    string source = Convert.ToString(row["BLOCKING_SQL_SOURCE"]) ?? "";
+                    string text = Convert.ToString(row["BLOCKING_SQL"]) ?? "";
+                    sqlText.Text = text.Length == 0
+                        ? "SQL text is unavailable (it may no longer be in Oracle's shared SQL area)."
+                        : $"{source} SQL (not necessarily the statement that acquired the lock):" +
+                            Environment.NewLine + text;
+                }
+                else sqlText.Clear();
+                killButton.Enabled = !busy && !isDemoMode && SelectedSession().HasValue;
+            }
             resultsWindow.Controls.Add(resultsGrid);
+            if (blockingSessions || currentUserSessions)
+            {
+                FlowLayoutPanel commands = new FlowLayoutPanel
+                {
+                    Dock = DockStyle.Top,
+                    AutoSize = true
+                };
+                commands.Controls.Add(refreshButton);
+                commands.Controls.Add(killButton);
+                if (currentUserSessions)
+                    commands.Controls.Add(new Label
+                    {
+                        AutoSize = true,
+                        Margin = new Padding(8, 8, 3, 0),
+                        Text = "Use Ctrl or Shift to select multiple sessions."
+                    });
+                if (blockingSessions)
+                {
+                    Panel details = new Panel { Dock = DockStyle.Bottom, Height = 150, Padding = new Padding(4) };
+                    details.Controls.Add(sqlText);
+                    resultsWindow.Controls.Add(details);
+                }
+                resultsWindow.Controls.Add(commands);
+                resultsGrid.SelectionChanged += (_, _) => UpdateSelection();
+            }
             resultsWindow.Controls.Add(progress);
             resultsWindow.Controls.Add(status);
             resultsWindow.Controls.Add(CreateConnectionLabel());
             ThemeManager.Apply(resultsWindow, ThemeManager.CurrentProfile);
-            Stopwatch elapsed = Stopwatch.StartNew();
-            using System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 250 };
-            void UpdateStatus() =>
-                status.Text = $"Loading... {elapsed.Elapsed:hh\\:mm\\:ss} elapsed (remaining time unknown).";
-            timer.Tick += (_, _) =>
+            async Task LoadResultsAsync()
             {
-                if (resultsWindow.IsDisposed) timer.Stop();
-                else UpdateStatus();
-            };
-            UpdateStatus();
-            timer.Start();
-            resultsWindow.Show(this);
-            try
-            {
-                DataTable results = isDemoMode ? DemoData.CreateDiagnostic(title) : await Task.Run(() =>
+                busy = true;
+                refreshButton.Enabled = false;
+                killButton.Enabled = false;
+                progress.Visible = true;
+                resultsGrid.DataSource = null;
+                Stopwatch elapsed = Stopwatch.StartNew();
+                using System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 250 };
+                void UpdateStatus() =>
+                    status.Text = $"Loading... {elapsed.Elapsed:hh\\:mm\\:ss} elapsed (remaining time unknown).";
+                timer.Tick += (_, _) =>
                 {
-                    DataTable table = new DataTable();
-                    using OracleConnection connection = new OracleConnection(connectionString);
-                    connection.Open();
-                    using OracleCommand command = new OracleCommand(query, connection);
-                    using OracleDataReader reader = command.ExecuteReader();
-                    table.Load(reader);
-                    return table;
-                });
-                if (resultsWindow.IsDisposed) return;
-                timer.Stop();
-                progress.Visible = false;
-                resultsGrid.DataSource = results;
-                status.Text = isDemoMode
-                    ? $"OFFLINE DEMO - {results.Rows.Count:N0} fictional row(s)."
-                    : $"{results.Rows.Count:N0} row(s) returned in {elapsed.Elapsed:hh\\:mm\\:ss}.";
+                    if (resultsWindow.IsDisposed) timer.Stop();
+                    else UpdateStatus();
+                };
+                UpdateStatus();
+                timer.Start();
+                try
+                {
+                    DataTable results = isDemoMode ? DemoData.CreateDiagnostic(title) : await Task.Run(() =>
+                    {
+                        DataTable table = new DataTable();
+                        using OracleConnection connection = new OracleConnection(connectionString);
+                        connection.Open();
+                        using OracleCommand command = new OracleCommand(query, connection);
+                        using OracleDataReader reader = command.ExecuteReader();
+                        table.Load(reader);
+                        return table;
+                    });
+                    if (resultsWindow.IsDisposed) return;
+                    resultsGrid.DataSource = results;
+                    if (blockingSessions)
+                        (resultsGrid.Columns["BLOCKING_SQL"] ??
+                            throw new InvalidOperationException("The blocking SQL column is missing.")).Visible = false;
+                    status.Text = isDemoMode
+                        ? $"OFFLINE DEMO - {results.Rows.Count:N0} fictional row(s)."
+                        : $"{results.Rows.Count:N0} row(s) returned in {elapsed.Elapsed:hh\\:mm\\:ss}.";
+                }
+                catch (Exception ex)
+                {
+                    AppErrorLog.Write(ex, $"Loading diagnostic: {title}");
+                    if (!resultsWindow.IsDisposed)
+                    {
+                        status.Text = "Unable to load results.";
+                        MessageBox.Show(resultsWindow, $"Unable to load {title}: {ex.Message}", title,
+                            MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                }
+                finally
+                {
+                    if (!resultsWindow.IsDisposed)
+                    {
+                        busy = false;
+                        refreshButton.Enabled = true;
+                        progress.Visible = false;
+                        UpdateSelection();
+                    }
+                }
             }
-            catch (Exception ex)
+            refreshButton.Click += async (_, _) => await LoadResultsAsync();
+            killButton.Click += async (_, _) =>
             {
-                AppErrorLog.Write(ex, $"Loading diagnostic: {title}");
-                if (IsDisposed || Disposing) return;
-                if (!resultsWindow.IsDisposed) resultsWindow.Close();
-                MessageBox.Show($"Unable to load {title}: {ex.Message}", title,
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (currentUserSessions)
+                {
+                    if (busy || isDemoMode || !TryGetSelectedUserSessions(resultsGrid, out var sessions)) return;
+                    StringBuilder list = new StringBuilder();
+                    foreach (OracleSessionIdentity item in sessions)
+                        list.AppendLine($"SID {item.Sid}, serial {item.Serial}, instance {item.Instance}");
+                    if (!ShowSessionDetails(resultsWindow, "Kill selected sessions",
+                        $"Kill these {sessions.Count} session(s)? This disconnects clients and rolls back " +
+                        "uncommitted work, which may take time. Sessions belonging to Oraclover itself " +
+                        "may be included.", list.ToString(), confirm: true)) return;
+
+                    busy = true;
+                    refreshButton.Enabled = false;
+                    killButton.Enabled = false;
+                    resultsGrid.Enabled = false;
+                    StringBuilder outcomes = new StringBuilder();
+                    string activeConnection = connectionString;
+                    try
+                    {
+                        foreach (OracleSessionIdentity item in sessions)
+                        {
+                            if (resultsWindow.IsDisposed) return;
+                            status.Text = $"Requesting kill for SID {item.Sid}, serial {item.Serial}, instance {item.Instance}...";
+                            string outcome;
+                            try
+                            {
+                                await Task.Run(() => BlockingSessionsService.KillCurrentUserSession(activeConnection, item));
+                                outcome = "Kill request accepted; cleanup may still be in progress.";
+                            }
+                            catch (OracleException ex) when (ex.Number == 31)
+                            {
+                                outcome = "Marked for kill; cleanup may still be in progress.";
+                            }
+                            catch (Exception ex)
+                            {
+                                AppErrorLog.Write(ex, "Killing current user session");
+                                outcome = $"Failed: {ex.Message}";
+                            }
+                            outcomes.AppendLine($"SID {item.Sid}, serial {item.Serial}, instance {item.Instance}: {outcome}");
+                        }
+                        if (resultsWindow.IsDisposed) return;
+                        ShowSessionDetails(resultsWindow, "Session kill results",
+                            "Oracle reported the following results:", outcomes.ToString(), confirm: false);
+                        await LoadResultsAsync();
+                    }
+                    finally
+                    {
+                        if (!resultsWindow.IsDisposed)
+                        {
+                            busy = false;
+                            refreshButton.Enabled = true;
+                            resultsGrid.Enabled = true;
+                            UpdateSelection();
+                        }
+                    }
+                    return;
+                }
+                OracleSessionIdentity? selected = SelectedSession();
+                if (busy || isDemoMode || !selected.HasValue) return;
+                OracleSessionIdentity session = selected.Value;
+                string username = Convert.ToString(resultsGrid.CurrentRow!.Cells["BLOCKING_USER"].Value) ?? "";
+                if (MessageBox.Show(resultsWindow,
+                    $"Kill blocking session {session.Sid}, serial {session.Serial}, instance {session.Instance}" +
+                    $" (user: {username})?{Environment.NewLine}{Environment.NewLine}" +
+                    "This disconnects the session and rolls back its uncommitted work. " +
+                    "Rollback and lock release may take time.",
+                    "Kill blocking session", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+
+                busy = true;
+                refreshButton.Enabled = false;
+                killButton.Enabled = false;
+                try
+                {
+                    await Task.Run(() => BlockingSessionsService.Kill(connectionString, session));
+                    if (resultsWindow.IsDisposed) return;
+                    MessageBox.Show(resultsWindow, "Oracle accepted the kill request. Rollback may still be in progress.",
+                        "Kill blocking session", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    await LoadResultsAsync();
+                }
+                catch (OracleException ex) when (ex.Number == 31)
+                {
+                    if (resultsWindow.IsDisposed) return;
+                    MessageBox.Show(resultsWindow, "Oracle marked the session for kill; cleanup may still be in progress.",
+                        "Kill blocking session", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    await LoadResultsAsync();
+                }
+                catch (Exception ex)
+                {
+                    AppErrorLog.Write(ex, "Killing blocking session");
+                    if (!resultsWindow.IsDisposed)
+                        MessageBox.Show(resultsWindow, $"Unable to kill the blocking session: {ex.Message}",
+                            "Kill blocking session", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                finally
+                {
+                    if (!resultsWindow.IsDisposed)
+                    {
+                        busy = false;
+                        refreshButton.Enabled = true;
+                        UpdateSelection();
+                    }
+                }
+            };
+            resultsWindow.Show(this);
+            await LoadResultsAsync();
+        }
+
+        internal static bool TryGetSelectedUserSessions(DataGridView grid, out List<OracleSessionIdentity> sessions)
+        {
+            sessions = new List<OracleSessionIdentity>();
+            HashSet<OracleSessionIdentity> unique = new HashSet<OracleSessionIdentity>();
+            foreach (DataGridViewRow gridRow in grid.SelectedRows)
+            {
+                if (gridRow.DataBoundItem is not DataRowView row ||
+                    !OracleSessionIdentity.TryCreate(row["INSTANCE_ID"], row["SID"], row["SERIAL#"],
+                        out OracleSessionIdentity session))
+                    return false;
+                if (unique.Add(session)) sessions.Add(session);
             }
+            return sessions.Count > 0;
+        }
+
+        private static bool ShowSessionDetails(Form owner, string title, string description, string details, bool confirm)
+        {
+            using Form dialog = new Form
+            {
+                Text = title,
+                StartPosition = FormStartPosition.CenterParent,
+                Size = new Size(620, 420),
+                MinimumSize = new Size(500, 300),
+                MaximizeBox = false,
+                MinimizeBox = false
+            };
+            Label message = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 72,
+                Padding = new Padding(8),
+                Text = description
+            };
+            TextBox text = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Both,
+                WordWrap = false,
+                Text = details
+            };
+            FlowLayoutPanel buttons = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 42,
+                FlowDirection = FlowDirection.RightToLeft,
+                Padding = new Padding(4)
+            };
+            Button cancel = new Button
+            {
+                Text = confirm ? "Cancel" : "Close",
+                AutoSize = true,
+                DialogResult = DialogResult.Cancel
+            };
+            buttons.Controls.Add(cancel);
+            if (confirm)
+                buttons.Controls.Add(new Button { Text = "Kill sessions", AutoSize = true, DialogResult = DialogResult.OK });
+            dialog.AcceptButton = cancel;
+            dialog.CancelButton = cancel;
+            dialog.Controls.Add(text);
+            dialog.Controls.Add(message);
+            dialog.Controls.Add(buttons);
+            ThemeManager.Apply(dialog, ThemeManager.CurrentProfile);
+            return dialog.ShowDialog(owner) == DialogResult.OK;
         }
 
     }
