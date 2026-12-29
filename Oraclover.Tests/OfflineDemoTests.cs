@@ -209,24 +209,29 @@ public class OfflineDemoTests
                 using InvalidObjectsForm form = new InvalidObjectsForm(null, "OFFLINE DEMO", null);
                 form.Show();
                 DataGridView grid = Field<DataGridView>(form, "resultsGrid");
+                Button refresh = Field<Button>(form, "refreshButton");
                 Stopwatch timer = Stopwatch.StartNew();
-                while (grid.DataSource == null && timer.Elapsed < TimeSpan.FromSeconds(5))
+                while ((grid.DataSource == null || !refresh.Enabled) &&
+                    timer.Elapsed < TimeSpan.FromSeconds(5))
                 {
                     Application.DoEvents();
                     Thread.Sleep(10);
                 }
                 DataTable first = Assert.IsType<DataTable>(grid.DataSource);
+                Assert.True(refresh.Enabled, "The initial refresh did not finish.");
                 Assert.Single(first.Rows.Cast<DataRow>());
                 Assert.False(Field<Button>(form, "recompileButton").Enabled);
                 Assert.False(Field<Button>(form, "recompileAllButton").Enabled);
-                Field<Button>(form, "refreshButton").PerformClick();
+                refresh.PerformClick();
                 timer.Restart();
-                while (ReferenceEquals(first, grid.DataSource) && timer.Elapsed < TimeSpan.FromSeconds(5))
+                while ((ReferenceEquals(first, grid.DataSource) || !refresh.Enabled) &&
+                    timer.Elapsed < TimeSpan.FromSeconds(5))
                 {
                     Application.DoEvents();
                     Thread.Sleep(10);
                 }
                 Assert.NotSame(first, grid.DataSource);
+                Assert.True(refresh.Enabled, "The requested refresh did not finish.");
                 Assert.Single(Assert.IsType<DataTable>(grid.DataSource).Rows.Cast<DataRow>());
                 form.Close();
             }
@@ -236,8 +241,10 @@ public class OfflineDemoTests
             }
         });
         thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
         thread.Start();
-        thread.Join();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)),
+            "The Invalid Objects refresh test did not finish; a dialog may be blocking it.");
         if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
