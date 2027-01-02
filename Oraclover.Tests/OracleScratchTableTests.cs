@@ -58,6 +58,19 @@ public class OracleScratchTableTests
                 $"INSERT INTO {tableName} (ID, LABEL) VALUES (1, 'alpha')"));
             Assert.Equal(1, WorksheetCount(worksheet, tableName));
             Assert.Equal(0, ObserverCount(observer, tableName));
+            var (firstPage, _) = worksheet.ExecuteStatement(
+                "SELECT LEVEL AS TEST_VALUE FROM DUAL CONNECT BY LEVEL <= 501",
+                SqlStatementKind.Query);
+            using (firstPage)
+            {
+                Assert.NotNull(firstPage);
+                Assert.Equal(500, firstPage.Rows.Count);
+                Assert.True(worksheet.HasMoreResultRows);
+                Assert.NotNull(worksheet.PendingTransaction);
+            }
+            worksheet.CloseResults();
+            Assert.False(worksheet.HasMoreResultRows);
+            Assert.Equal(1, WorksheetCount(worksheet, tableName));
             FinishWorksheetTransaction(worksheet, commit: false);
             Assert.Equal(0, ObserverCount(observer, tableName));
 
@@ -82,6 +95,7 @@ public class OracleScratchTableTests
             Assert.Equal(2, ObserverCount(observer, tableName));
             Assert.Equal("beta", ObserverLabel(observer, tableName, 1));
             Assert.Equal("gamma", ObserverLabel(observer, tableName, 2));
+            VerifyConcurrentUpdateIsRejected(connectionString, tableName);
 
             DataRow defaulted = staged.Rows.Add(3, DBNull.Value);
             ApplyBrowserInsert(connectionString, tableName, defaulted);
@@ -94,6 +108,7 @@ public class OracleScratchTableTests
             Assert.Null(ObserverBlobHex(observer, tableName));
             ApplyBlobChange(connectionString, tableName, blob, commit: true);
             Assert.Equal(Convert.ToHexString(blob), ObserverBlobHex(observer, tableName));
+            VerifyConcurrentBlobUpdateIsRejected(connectionString, tableName, blob);
 
             Assert.Equal(1, ExecuteDml(worksheet, $"DELETE FROM {tableName} WHERE ID = 2"));
             Assert.Equal(1, WorksheetCount(worksheet, tableName));
@@ -109,8 +124,8 @@ public class OracleScratchTableTests
                 $"SELECT ID, LABEL FROM {tableName} ORDER BY ID", observer);
             using var reader = await select.ExecuteReaderAsync();
             using DataTable loaded = new DataTable();
-            var (fetchedRows, hasMoreRows) = await DatabaseBrowserForm.ReadTableRowsAsync(
-                reader, loaded, loadAllRows: false, CancellationToken.None);
+            var (fetchedRows, hasMoreRows) = await TableRowReader.ReadAsync(
+                reader, loaded, rowLimit: 500, CancellationToken.None);
             Assert.Equal(1, fetchedRows);
             Assert.False(hasMoreRows);
             Assert.Equal("beta", loaded.Rows[0]["LABEL"]);
@@ -118,10 +133,6 @@ public class OracleScratchTableTests
 
             VerifyMissingRowSafeguards(connectionString, tableName);
             Assert.Equal(1, ObserverCount(observer, tableName));
-            ApplyBrowserDelete(connectionString, tableName, commit: false);
-            Assert.Equal(1, ObserverCount(observer, tableName));
-            ApplyBrowserDelete(connectionString, tableName, commit: true);
-            Assert.Equal(0, ObserverCount(observer, tableName));
         }
         finally
         {
@@ -205,11 +216,51 @@ public class OracleScratchTableTests
         using OracleConnection connection = new OracleConnection(connectionString);
         connection.Open();
         using OracleTransaction transaction = connection.BeginTransaction();
-        DatabaseBrowserForm.UpdateRow(
+        TableEditService.UpdateRow(
             connection, transaction, tableName, new[] { "ID" }, null, modified);
-        DatabaseBrowserForm.InsertRow(connection, transaction, tableName, inserted, null);
+        TableEditService.InsertRow(connection, transaction, tableName, inserted, null);
         if (commit) transaction.Commit();
         else transaction.Rollback();
+    }
+
+    private static void VerifyConcurrentUpdateIsRejected(string connectionString, string tableName)
+    {
+        using DataTable staged = new DataTable();
+        staged.Columns.Add("ID", typeof(int));
+        staged.Columns.Add("LABEL", typeof(string));
+        DataRow row = staged.Rows.Add(1, "beta");
+        staged.AcceptChanges();
+        row["LABEL"] = "local edit";
+
+        using OracleConnection external = new OracleConnection(connectionString);
+        external.Open();
+        using (OracleTransaction externalTransaction = external.BeginTransaction())
+        {
+            using OracleCommand change = new OracleCommand(
+                $"UPDATE {tableName} SET LABEL = 'external edit' WHERE ID = 1", external);
+            change.Transaction = externalTransaction;
+            Assert.Equal(1, change.ExecuteNonQuery());
+            externalTransaction.Commit();
+        }
+
+        using OracleConnection browser = new OracleConnection(connectionString);
+        browser.Open();
+        using (OracleTransaction transaction = browser.BeginTransaction())
+        {
+            InvalidOperationException error = Assert.Throws<InvalidOperationException>(() =>
+                TableEditService.UpdateRow(
+                    browser, transaction, tableName, new[] { "ID" }, null, row));
+            Assert.Contains("changed or removed", error.Message);
+            transaction.Rollback();
+        }
+        Assert.Equal("external edit", ObserverLabel(external, tableName, 1));
+
+        using OracleTransaction restore = external.BeginTransaction();
+        using OracleCommand reset = new OracleCommand(
+            $"UPDATE {tableName} SET LABEL = 'beta' WHERE ID = 1", external);
+        reset.Transaction = restore;
+        Assert.Equal(1, reset.ExecuteNonQuery());
+        restore.Commit();
     }
 
     private static void ApplyBlobChange(
@@ -218,11 +269,76 @@ public class OracleScratchTableTests
         using OracleConnection connection = new OracleConnection(connectionString);
         connection.Open();
         using OracleTransaction transaction = connection.BeginTransaction();
-        DatabaseBrowserForm.UpdateBlob(
-            connection, transaction, tableName, "PAYLOAD", CreateLocator(1), bytes);
+        TableEditService.UpdateBlob(
+            connection, transaction, tableName, "PAYLOAD", CreateLocator(1), bytes, null);
         Assert.Equal(Convert.ToHexString(bytes), ObserverBlobHex(connection, tableName));
         if (commit) transaction.Commit();
         else transaction.Rollback();
+    }
+
+    private static void VerifyConcurrentBlobUpdateIsRejected(
+        string connectionString, string tableName, byte[] original)
+    {
+        byte[] externalBytes = { 9, 8, 7 };
+        using OracleConnection external = new OracleConnection(connectionString);
+        external.Open();
+        using (OracleTransaction externalTransaction = external.BeginTransaction())
+        {
+            using OracleCommand change = new OracleCommand(
+                $"UPDATE {tableName} SET PAYLOAD = :payload WHERE ID = 1", external);
+            change.Transaction = externalTransaction;
+            change.BindByName = true;
+            change.Parameters.Add("payload", OracleDbType.Blob).Value = externalBytes;
+            Assert.Equal(1, change.ExecuteNonQuery());
+            externalTransaction.Commit();
+        }
+
+        using OracleConnection browser = new OracleConnection(connectionString);
+        browser.Open();
+        using (OracleTransaction transaction = browser.BeginTransaction())
+        {
+            InvalidOperationException error = Assert.Throws<InvalidOperationException>(() =>
+                TableEditService.UpdateBlob(
+                    browser, transaction, tableName, "PAYLOAD", CreateLocator(1),
+                    new byte[] { 1, 2 }, original));
+            Assert.Contains("changed", error.Message);
+            transaction.Rollback();
+        }
+        Assert.Equal(Convert.ToHexString(externalBytes), ObserverBlobHex(external, tableName));
+
+        byte[] replacement = { 4, 5 };
+        using (OracleTransaction transaction = browser.BeginTransaction())
+        {
+            TableEditService.UpdateBlob(
+                browser, transaction, tableName, "PAYLOAD", CreateLocator(1),
+                replacement, externalBytes);
+            transaction.Commit();
+        }
+        Assert.Equal(Convert.ToHexString(replacement), ObserverBlobHex(external, tableName));
+
+        using (OracleTransaction transaction = external.BeginTransaction())
+        {
+            using OracleCommand empty = new OracleCommand(
+                $"UPDATE {tableName} SET PAYLOAD = EMPTY_BLOB() WHERE ID = 1", external);
+            empty.Transaction = transaction;
+            Assert.Equal(1, empty.ExecuteNonQuery());
+            transaction.Commit();
+        }
+        using (OracleTransaction transaction = browser.BeginTransaction())
+        {
+            Assert.Throws<InvalidOperationException>(() => TableEditService.UpdateBlob(
+                browser, transaction, tableName, "PAYLOAD", CreateLocator(1),
+                replacement, null));
+            transaction.Rollback();
+        }
+        using (OracleTransaction transaction = browser.BeginTransaction())
+        {
+            TableEditService.UpdateBlob(
+                browser, transaction, tableName, "PAYLOAD", CreateLocator(1),
+                replacement, Array.Empty<byte>());
+            transaction.Commit();
+        }
+        Assert.Equal(Convert.ToHexString(replacement), ObserverBlobHex(external, tableName));
     }
 
     private static void ApplyBrowserInsert(
@@ -231,7 +347,7 @@ public class OracleScratchTableTests
         using OracleConnection connection = new OracleConnection(connectionString);
         connection.Open();
         using OracleTransaction transaction = connection.BeginTransaction();
-        DatabaseBrowserForm.InsertRow(connection, transaction, tableName, row, null);
+        TableEditService.InsertRow(connection, transaction, tableName, row, null);
         transaction.Commit();
     }
 
@@ -247,28 +363,18 @@ public class OracleScratchTableTests
         stale.AcceptChanges();
         missing["LABEL"] = "after";
 
-        Assert.Throws<InvalidOperationException>(() => DatabaseBrowserForm.UpdateRow(
+        Assert.Throws<InvalidOperationException>(() => TableEditService.UpdateRow(
             connection, transaction, tableName, new[] { "ID" }, null, missing));
-        Assert.Throws<InvalidOperationException>(() => DatabaseBrowserForm.DeleteRow(
-            connection, transaction, tableName, CreateLocator(999)));
-        Assert.Throws<InvalidOperationException>(() => DatabaseBrowserForm.UpdateBlob(
-            connection, transaction, tableName, "PAYLOAD", CreateLocator(999), new byte[] { 1 }));
+        Assert.Throws<InvalidOperationException>(() => TableEditService.EnsureDeleteSupported(
+            tableName, new Dictionary<string, string> { ["ID"] = "NUMBER", ["PAYLOAD"] = "BLOB" }));
+        Assert.Throws<InvalidOperationException>(() => TableEditService.UpdateBlob(
+            connection, transaction, tableName, "PAYLOAD", CreateLocator(999), new byte[] { 1 }, null));
         transaction.Rollback();
     }
 
-    private static void ApplyBrowserDelete(string connectionString, string tableName, bool commit)
+    private static RowLocator CreateLocator(int id)
     {
-        using OracleConnection connection = new OracleConnection(connectionString);
-        connection.Open();
-        using OracleTransaction transaction = connection.BeginTransaction();
-        DatabaseBrowserForm.DeleteRow(connection, transaction, tableName, CreateLocator(1));
-        if (commit) transaction.Commit();
-        else transaction.Rollback();
-    }
-
-    private static DatabaseBrowserForm.RowLocator CreateLocator(int id)
-    {
-        return new DatabaseBrowserForm.RowLocator(
+        return new RowLocator(
             new List<string> { "\"ID\" = :row_key" },
             new List<OracleParameter>
             {

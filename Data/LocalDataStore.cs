@@ -19,6 +19,7 @@ namespace Oraclover
         public List<string> History { get; set; } = new List<string>();
         [JsonRequired]
         public List<string> Favorites { get; set; } = new List<string>();
+        public bool HistoryEnabled { get; set; }
     }
 
     internal static class LocalDataStore
@@ -67,11 +68,19 @@ namespace Oraclover
         internal static WorksheetData LoadWorksheet(string path) =>
             Read<WorksheetData>(path) ?? new WorksheetData();
 
+        public static void SetHistoryEnabled(bool enabled) =>
+            SetHistoryEnabled(WorksheetPath, enabled);
+
+        internal static void SetHistoryEnabled(string path, bool enabled) =>
+            Update(path, () => new WorksheetData(), data => data.HistoryEnabled = enabled);
+
         public static void AddHistory(string sql) =>
             AddHistory(WorksheetPath, sql);
 
         internal static void AddHistory(string path, string sql)
         {
+            if (!LoadWorksheet(path).HistoryEnabled) return;
+
             Update(path, () => new WorksheetData(), data =>
             {
                 data.History.RemoveAll(item => item == sql);
@@ -80,7 +89,7 @@ namespace Oraclover
                 {
                     data.History.RemoveRange(200, data.History.Count - 200);
                 }
-            });
+            }, data => data.HistoryEnabled);
         }
 
         public static void AddFavorite(string sql) =>
@@ -134,7 +143,8 @@ namespace Oraclover
             return value;
         }
 
-        private static void Update<T>(string path, Func<T> create, Action<T> change)
+        private static void Update<T>(
+            string path, Func<T> create, Action<T> change, Func<T, bool>? shouldUpdate = null)
             where T : class
         {
             lock (Sync)
@@ -143,6 +153,7 @@ namespace Oraclover
                     path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None,
                     bufferSize: 1, options: FileOptions.DeleteOnClose);
                 T data = Read<T>(path) ?? create();
+                if (shouldUpdate != null && !shouldUpdate(data)) return;
                 change(data);
                 string temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 try

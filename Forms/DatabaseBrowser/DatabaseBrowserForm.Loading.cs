@@ -15,7 +15,7 @@ namespace Oraclover
     {
         private async void LstTables_SelectedIndexChanged(object? sender, EventArgs e)
         {
-            if (committingTableChanges) return;
+            if (committingTableChanges || rebuildingTableList) return;
             if (lstTables.SelectedItem is not TableListEntry selectedTableEntry ||
                 selectedTableEntry.TableName == currentTableName)
             {
@@ -67,6 +67,7 @@ namespace Oraclover
 
             bool tablesWereEnabled = lstTables.Enabled;
             bool searchWasEnabled = txtSearch.Enabled;
+            bool sortWasEnabled = cmbTableSort.Enabled;
             bool toolbarWasEnabled = tableToolbar.Enabled;
             bool actionsWereEnabled = actionPanel.Enabled;
             bool gridWasEnabled = gridRows.Enabled;
@@ -76,11 +77,13 @@ namespace Oraclover
             btnCancelTableLoad.Enabled = true;
             gridLoadingLabel.Text = "Loading rows...";
             btnLoadAllRows.Enabled = false;
+            btnLoadMoreRows.Enabled = false;
             waitingForGridPaint = false;
             gridPaintTimingStarted = 0;
             gridPaintElapsedTicks = 0;
             lstTables.Enabled = false;
             txtSearch.Enabled = false;
+            cmbTableSort.Enabled = false;
             tableToolbar.Enabled = false;
             actionPanel.Enabled = false;
             gridRows.Enabled = false;
@@ -95,16 +98,22 @@ namespace Oraclover
                 var loaded = await Task.Run(async () =>
                 {
                     DataTable table = new DataTable();
+                    OracleConnection? connection = null;
+                    OracleCommand? command = null;
+                    DbDataReader? reader = null;
+                    TablePageCursor? cursor = null;
                     try
                     {
                         List<string> primaryKeyColumns;
                         List<string> uniqueKeyColumns;
                         List<string> largeObjectColumns = new List<string>();
                         List<string> blobColumns = new List<string>();
+                        Dictionary<string, string> columnTypes =
+                            new Dictionary<string, string>(StringComparer.Ordinal);
                         string? rowIdColumnName = null;
                         bool hasMoreRows = false;
 
-                        using (OracleConnection connection = new OracleConnection(connectionString))
+                        connection = new OracleConnection(connectionString);
                         {
                             Stopwatch connectTimer = Stopwatch.StartNew();
                             await connection.OpenAsync(cancellationToken);
@@ -128,6 +137,7 @@ namespace Oraclover
                             List<string> selectColumns = new List<string>(columns.Count + 1);
                             foreach ((string columnName, string dataType) in columns)
                             {
+                                columnTypes.Add(columnName, dataType);
                                 if (IsLargeObjectDataType(dataType))
                                 {
                                     largeObjectColumns.Add(columnName);
@@ -170,25 +180,38 @@ namespace Oraclover
                             string orderByClause = orderTerms.Count == 0
                                 ? ""
                                 : $" ORDER BY {string.Join(", ", orderTerms)}";
-                            string selectQuery = loadAllRows
-                                ? $"{selectFrom}{whereClause}{orderByClause}"
-                                : $"SELECT * FROM ({selectFrom}{whereClause}{orderByClause}) " +
-                                    $"WHERE ROWNUM <= {MaximumLoadedRows + 1}";
-
-                            using (OracleCommand command = new OracleCommand(selectQuery, connection))
+                            string selectQuery = $"{selectFrom}{whereClause}{orderByClause}";
+                            command = new OracleCommand(selectQuery, connection);
+                            command.FetchSize = OracleFetchSizeBytes;
+                            Stopwatch fetchTimer = Stopwatch.StartNew();
+                            reader = await command.ExecuteReaderAsync(cancellationToken);
+                            int fetchedRows;
+                            if (loadAllRows)
                             {
-                                command.FetchSize = OracleFetchSizeBytes;
-                                Stopwatch fetchTimer = Stopwatch.StartNew();
-                                using DbDataReader reader =
-                                    await command.ExecuteReaderAsync(cancellationToken);
-                                (int fetchedRows, hasMoreRows) = await ReadTableRowsAsync(
-                                    reader, table, loadAllRows, cancellationToken);
-                                RecordLoadTiming(
-                                    "Table data",
-                                    $"Fetch rows: {tableName}",
-                                    fetchTimer.Elapsed,
-                                    $"{fetchedRows:N0} rows fetched, {columns.Count:N0} columns");
+                                (fetchedRows, hasMoreRows) = await TableRowReader.ReadAsync(
+                                    reader, table, null, cancellationToken);
                             }
+                            else
+                            {
+                                cursor = new TablePageCursor(reader, command, connection, MaximumLoadedRows);
+                                reader = null;
+                                command = null;
+                                connection = null;
+                                table.Dispose();
+                                table = await cursor.ReadPageAsync(cancellationToken);
+                                fetchedRows = table.Rows.Count;
+                                hasMoreRows = cursor.HasMoreRows;
+                                if (!hasMoreRows)
+                                {
+                                    cursor.Dispose();
+                                    cursor = null;
+                                }
+                            }
+                            RecordLoadTiming(
+                                "Table data",
+                                $"Fetch rows: {tableName}",
+                                fetchTimer.Elapsed,
+                                $"{fetchedRows:N0} rows fetched, {columns.Count:N0} columns");
                         }
 
                         cancellationToken.ThrowIfCancellationRequested();
@@ -196,24 +219,36 @@ namespace Oraclover
                             Table: table,
                             PrimaryKeyColumns: primaryKeyColumns,
                             UniqueKeyColumns: uniqueKeyColumns,
+                            ColumnTypes: columnTypes,
                             LargeObjectColumns: largeObjectColumns,
                             BlobColumns: blobColumns,
                             RowIdColumnName: rowIdColumnName,
-                            HasMoreRows: hasMoreRows);
+                            HasMoreRows: hasMoreRows,
+                            Cursor: cursor);
                     }
                     catch
                     {
+                        cursor?.Dispose();
                         table.Dispose();
                         throw;
+                    }
+                    finally
+                    {
+                        reader?.Dispose();
+                        command?.Dispose();
+                        connection?.Dispose();
                     }
                 });
 
                 if (IsDisposed || Disposing || cancellationToken.IsCancellationRequested)
                 {
                     loaded.Table.Dispose();
+                    loaded.Cursor?.Dispose();
                     cancellationToken.ThrowIfCancellationRequested();
                     return;
                 }
+                CloseTablePageCursor();
+                tablePageCursor = loaded.Cursor;
                 SetCurrentTableName(tableName);
                 metadataRequestVersion++;
                 hasMoreRows = loaded.HasMoreRows;
@@ -223,6 +258,7 @@ namespace Oraclover
                 loadingMetadata.Clear();
                 currentPrimaryKeyColumns = loaded.PrimaryKeyColumns;
                 currentUniqueKeyColumns = loaded.UniqueKeyColumns;
+                currentColumnTypes = loaded.ColumnTypes;
                 currentLargeObjectColumns = new HashSet<string>(
                     loaded.LargeObjectColumns, StringComparer.OrdinalIgnoreCase);
                 currentBlobColumns = new HashSet<string>(
@@ -257,6 +293,7 @@ namespace Oraclover
                         $"{loaded.Table.Columns.Count:N0} columns");
                 UpdateGridPaintTimingState();
                 _ = LoadSelectedMetadataAsync();
+                _ = PrefetchMetadataAsync(metadataRequestVersion);
                 if (hasMoreRows)
                 {
                     _ = LoadExactTableRowCountAsync(
@@ -299,6 +336,7 @@ namespace Oraclover
                     tableLoadCancellationCallbacks = null;
                 }
                 tableLoadCancellation = null;
+                if (IsDisposed || Disposing) CloseTablePageCursor();
                 endToEndTimer.Stop();
                 RecordLoadTiming(
                     "Table data",
@@ -308,12 +346,15 @@ namespace Oraclover
                 {
                     lstTables.Enabled = tablesWereEnabled;
                     txtSearch.Enabled = searchWasEnabled;
+                    cmbTableSort.Enabled = sortWasEnabled;
                     tableToolbar.Enabled = toolbarWasEnabled;
                     actionPanel.Enabled = actionsWereEnabled;
                     gridRows.Enabled = gridWasEnabled;
                     gridLoadingPanel.Visible = false;
                     btnLoadAllRows.Visible = hasMoreRows;
                     btnLoadAllRows.Enabled = hasMoreRows;
+                    btnLoadMoreRows.Visible = hasMoreRows && tablePageCursor != null;
+                    btnLoadMoreRows.Enabled = hasMoreRows && tablePageCursor != null;
                     UpdateGridPaintTimingState();
                     gridRows.Invalidate();
                     UseWaitCursor = false;
@@ -347,40 +388,6 @@ namespace Oraclover
             {
                 RecordLoadTiming(area, operation, stopwatch.Elapsed, details);
             }
-        }
-
-        internal static async Task<(int FetchedRows, bool HasMoreRows)> ReadTableRowsAsync(
-            DbDataReader reader,
-            DataTable table,
-            bool loadAllRows,
-            CancellationToken cancellationToken)
-        {
-            for (int i = 0; i < reader.FieldCount; i++)
-            {
-                table.Columns.Add(reader.GetName(i), reader.GetFieldType(i));
-            }
-
-            int fetchedRows = 0;
-            bool hasMoreRows = false;
-            object[] values = new object[reader.FieldCount];
-            table.BeginLoadData();
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                fetchedRows++;
-                if (!loadAllRows && fetchedRows > MaximumLoadedRows)
-                {
-                    hasMoreRows = true;
-                    break;
-                }
-
-                reader.GetValues(values);
-                DataRow row = table.Rows.Add(values);
-                row.AcceptChanges();
-            }
-            cancellationToken.ThrowIfCancellationRequested();
-            table.EndLoadData();
-            return (fetchedRows, hasMoreRows);
         }
 
         private void BindLoadedTable(
@@ -453,7 +460,8 @@ namespace Oraclover
                 gridRows.Columns.Add(column);
             }
 
-            gridRows.DataSource = table;
+            tableRowsBinding.DataSource = table;
+            gridRows.DataSource = tableRowsBinding;
         }
 
         private static bool IsLargeObjectType(Type dataType)

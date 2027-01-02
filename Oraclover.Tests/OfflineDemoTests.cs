@@ -206,8 +206,17 @@ public class OfflineDemoTests
         {
             try
             {
-                using InvalidObjectsForm form = new InvalidObjectsForm(null, "OFFLINE DEMO", null);
-                form.Show();
+                using DatabaseBrowserForm browser = DatabaseBrowserForm.CreateDemo(() => { }, () => { });
+                browser.Show();
+                ToolStripMenuItem diagnostics = browser.MainMenuStrip!.Items.OfType<ToolStripMenuItem>()
+                    .Single(item => item.Text == "Diagnostics");
+                ToolStripMenuItem invalidObjects = diagnostics.DropDownItems.OfType<ToolStripMenuItem>()
+                    .Single(item => item.Text == "Invalid Objects");
+                Assert.True(invalidObjects.Enabled);
+                Assert.Empty(invalidObjects.DropDownItems);
+                invalidObjects.PerformClick();
+                InvalidObjectsForm form = Assert.IsType<InvalidObjectsForm>(
+                    Assert.Single(browser.OwnedForms, window => window is InvalidObjectsForm));
                 DataGridView grid = Field<DataGridView>(form, "resultsGrid");
                 Button refresh = Field<Button>(form, "refreshButton");
                 Stopwatch timer = Stopwatch.StartNew();
@@ -234,6 +243,7 @@ public class OfflineDemoTests
                 Assert.True(refresh.Enabled, "The requested refresh did not finish.");
                 Assert.Single(Assert.IsType<DataTable>(grid.DataSource).Rows.Cast<DataRow>());
                 form.Close();
+                browser.Close();
             }
             catch (Exception ex)
             {
@@ -297,6 +307,69 @@ public class OfflineDemoTests
     }
 
     [Fact]
+    public void BrowserViewShortcutsFocusSearchesAndRefreshThroughExistingAction()
+    {
+        Exception? failure = null;
+        Thread thread = new Thread(() =>
+        {
+            try
+            {
+                using DatabaseBrowserForm browser = DatabaseBrowserForm.CreateDemo(() => { }, () => { });
+                browser.Show();
+                Application.DoEvents();
+                TextBox tableSearch = Field<TextBox>(browser, "txtSearch");
+                TextBox rowFilter = Field<TextBox>(browser, "txtRowFilter");
+                Button refreshButton = Field<Button>(browser, "btnRefreshTable");
+                DataGridView grid = Field<DataGridView>(browser, "gridRows");
+                ToolStripMenuItem view = browser.MainMenuStrip!.Items.OfType<ToolStripMenuItem>()
+                    .Single(item => item.Text == "View");
+                ToolStripMenuItem filterRows = view.DropDownItems.OfType<ToolStripMenuItem>()
+                    .Single(item => item.Text == "Filter loaded rows");
+                ToolStripMenuItem refresh = view.DropDownItems.OfType<ToolStripMenuItem>()
+                    .Single(item => item.Text == "Refresh current table");
+                MethodInfo processKey = typeof(DatabaseBrowserForm).GetMethod(
+                    "ProcessCmdKey", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                bool PressShortcut(Keys keys)
+                {
+                    Message message = Message.Create(browser.Handle, 0x100, IntPtr.Zero, IntPtr.Zero);
+                    return (bool)processKey.Invoke(browser, new object[] { message, keys })!;
+                }
+
+                tableSearch.Text = "CUST";
+                Assert.True(PressShortcut(Keys.Control | Keys.Shift | Keys.F));
+                Assert.True(tableSearch.Focused);
+                Assert.Equal(tableSearch.Text.Length, tableSearch.SelectionLength);
+
+                rowFilter.Text = "Avery";
+                Assert.True(PressShortcut(Keys.Control | Keys.F));
+                Assert.True(rowFilter.Focused);
+                Assert.Equal(rowFilter.Text.Length, rowFilter.SelectionLength);
+                BindingSource rows = Assert.IsType<BindingSource>(grid.DataSource);
+                DataTable beforeRefresh = Assert.IsType<DataTable>(rows.DataSource);
+                Assert.True(PressShortcut(Keys.F5));
+                DataTable afterRefresh = Assert.IsType<DataTable>(rows.DataSource);
+                Assert.NotSame(beforeRefresh, afterRefresh);
+                Assert.Equal("Avery", rowFilter.Text);
+                Assert.Single(afterRefresh.DefaultView.Cast<DataRowView>());
+
+                Field<FlowLayoutPanel>(browser, "tableToolbar").Enabled = false;
+                Assert.False(refreshButton.Enabled);
+                Assert.False(refresh.Enabled);
+                Assert.False(filterRows.Enabled);
+                Field<FlowLayoutPanel>(browser, "tableToolbar").Enabled = true;
+                Assert.True(refresh.Enabled);
+                Assert.True(filterRows.Enabled);
+                browser.Close();
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "Browser shortcut test timed out.");
+        if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
     public void DemoBrowserIsOfflineReadOnlyAndSupportsLocalBrowsing()
     {
         Exception? failure = null;
@@ -323,8 +396,8 @@ public class OfflineDemoTests
                     .Single(item => item.Text == "SQL Worksheet...").Enabled);
                 ToolStripMenuItem invalidObjects = diagnostics.DropDownItems.OfType<ToolStripMenuItem>()
                     .Single(item => item.Text == "Invalid Objects");
-                Assert.False(invalidObjects.DropDownItems.OfType<ToolStripMenuItem>()
-                    .Single(item => item.Text == "Recompile invalid objects...").Enabled);
+                Assert.True(invalidObjects.Enabled);
+                Assert.Empty(invalidObjects.DropDownItems);
                 Assert.True(browser.MainMenuStrip.Items.OfType<ToolStripMenuItem>()
                     .Single(item => item.Text == "Objects").Enabled);
                 PropertyInfo connection = typeof(DatabaseBrowserForm).GetProperty(
@@ -332,12 +405,14 @@ public class OfflineDemoTests
                 Assert.IsType<InvalidOperationException>(
                     Assert.Throws<TargetInvocationException>(() => connection.GetValue(browser)).InnerException);
 
-                DataTable customers = Assert.IsType<DataTable>(grid.DataSource);
+                DataTable customers = Assert.IsType<DataTable>(
+                    Assert.IsType<BindingSource>(grid.DataSource).DataSource);
                 filter.Text = "Avery";
                 Assert.Single(customers.DefaultView.Cast<DataRowView>());
                 tables.SelectedIndex = 1;
                 Assert.Equal("Table Browser - ORDERS", browser.Text);
-                DataTable orders = Assert.IsType<DataTable>(grid.DataSource);
+                DataTable orders = Assert.IsType<DataTable>(
+                    Assert.IsType<BindingSource>(grid.DataSource).DataSource);
                 Assert.Equal("ORDERS", orders.TableName);
                 Assert.True(grid.ReadOnly);
                 MethodInfo sort = typeof(DatabaseBrowserForm).GetMethod(
@@ -350,7 +425,8 @@ public class OfflineDemoTests
                 typeof(DatabaseBrowserForm).GetMethod(
                     "BtnRefreshTable_Click", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .Invoke(browser, new object?[] { null, EventArgs.Empty });
-                Assert.Equal(5020, Assert.IsType<DataTable>(grid.DataSource).DefaultView[0]["ORDER_ID"]);
+                Assert.Equal(5020, Assert.IsType<DataTable>(
+                    Assert.IsType<BindingSource>(grid.DataSource).DataSource).DefaultView[0]["ORDER_ID"]);
                 browser.CreateControl();
                 _ = tabs.Handle;
                 tabs.SelectedTab = Field<TabPage>(browser, "tabColumns");

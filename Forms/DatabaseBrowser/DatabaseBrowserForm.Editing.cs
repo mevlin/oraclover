@@ -42,11 +42,13 @@ namespace Oraclover
             DataTable table = currentTable;
             List<string> primaryKeys = new List<string>(currentPrimaryKeyColumns);
             string? rowIdColumn = currentRowIdColumnName;
-            RowLocator[] deletedLocators;
+            TableEditService.DeleteTarget[] deletedTargets;
             try
             {
-                deletedLocators = Array.ConvertAll(
-                    deletedRows, row => BuildRowLocator(tableName, row));
+                deletedTargets = Array.ConvertAll(
+                    deletedRows, row => TableEditService.CreateDeleteTarget(
+                        tableName, BuildRowLocator(tableName, row), row,
+                        currentColumnTypes, rowIdColumn));
             }
             catch (Exception ex)
             {
@@ -76,14 +78,16 @@ namespace Oraclover
                     bool commitStarted = false;
                     try
                     {
-                        foreach (RowLocator locator in deletedLocators)
-                            DeleteRow(connection, transaction, tableName, locator);
+                        foreach (TableEditService.DeleteTarget target in deletedTargets)
+                            TableEditService.DeleteRow(connection, transaction, tableName, target);
                         foreach (DataRow row in changedRows)
-                            UpdateRow(connection, transaction, tableName, primaryKeys, rowIdColumn, row);
+                            TableEditService.UpdateRow(connection, transaction, tableName, primaryKeys, rowIdColumn, row);
                         foreach (DataRow row in addedRows)
-                            InsertRow(connection, transaction, tableName, row, rowIdColumn);
+                            TableEditService.InsertRow(connection, transaction, tableName, row, rowIdColumn);
                         foreach (PendingBlobEdit edit in blobEdits)
-                            UpdateBlob(connection, transaction, tableName, edit.ColumnName, edit.Locator, edit.Bytes);
+                            TableEditService.UpdateBlob(
+                                connection, transaction, tableName, edit.ColumnName, edit.Locator,
+                                edit.Bytes, edit.OriginalBytes);
                         commitStarted = true;
                         transaction.Commit();
                     }
@@ -127,188 +131,6 @@ namespace Oraclover
                 UseWaitCursor = false;
                 UpdateTableInfo();
                 UpdateActionButtons();
-            }
-        }
-
-        internal static void UpdateRow(
-            OracleConnection connection,
-            OracleTransaction transaction,
-            string tableName,
-            IReadOnlyList<string> primaryKeyColumns,
-            string? rowIdColumnName,
-            DataRow row)
-        {
-            List<string> setClauses = new List<string>();
-            List<OracleParameter> parameters = new List<OracleParameter>();
-
-            foreach (DataColumn column in row.Table.Columns)
-            {
-                if (column.ColumnName == rowIdColumnName)
-                {
-                    continue;
-                }
-
-                if (row[column, DataRowVersion.Current].Equals(row[column, DataRowVersion.Original]))
-                {
-                    continue;
-                }
-
-                string parameterName = $"value{parameters.Count}";
-                setClauses.Add($"{QuoteIdentifier(column.ColumnName)} = :{parameterName}");
-                parameters.Add(new OracleParameter(parameterName, row[column, DataRowVersion.Current]));
-            }
-
-            if (setClauses.Count == 0) return;
-
-            List<string> whereClauses = new List<string>();
-            foreach (string keyColumn in primaryKeyColumns)
-            {
-                object originalValue = row[keyColumn, DataRowVersion.Original];
-                string quotedColumn = QuoteIdentifier(keyColumn);
-                if (originalValue == DBNull.Value)
-                {
-                    whereClauses.Add($"{quotedColumn} IS NULL");
-                }
-                else
-                {
-                    string parameterName = $"key{parameters.Count}";
-                    whereClauses.Add($"{quotedColumn} = :{parameterName}");
-                    parameters.Add(new OracleParameter(parameterName, originalValue));
-                }
-            }
-
-            if (primaryKeyColumns.Count == 0)
-            {
-                if (rowIdColumnName == null)
-                {
-                    throw new InvalidOperationException(
-                        $"Cannot safely identify a row in {tableName} without a primary key or ROWID.");
-                }
-
-                string parameterName = $"rowId{parameters.Count}";
-                whereClauses.Add($"ROWIDTOCHAR(ROWID) = :{parameterName}");
-                OracleParameter rowIdParameter =
-                    new OracleParameter(parameterName, OracleDbType.Varchar2);
-                rowIdParameter.Value = row[rowIdColumnName, DataRowVersion.Original];
-                parameters.Add(rowIdParameter);
-            }
-
-            using OracleCommand command = new OracleCommand(
-                $"UPDATE {QuoteIdentifier(tableName)} SET {string.Join(", ", setClauses)} " +
-                $"WHERE {string.Join(" AND ", whereClauses)}",
-                connection);
-            command.Transaction = transaction;
-            command.BindByName = true;
-            command.Parameters.AddRange(parameters.ToArray());
-
-            int affectedRows = command.ExecuteNonQuery();
-            if (affectedRows != 1)
-            {
-                throw new InvalidOperationException(
-                    $"Expected to update one row in {tableName}, but the database reported {affectedRows}.");
-            }
-        }
-
-        internal static void InsertRow(
-            OracleConnection connection,
-            OracleTransaction transaction,
-            string tableName,
-            DataRow row,
-            string? rowIdColumnName)
-        {
-            List<string> columns = new List<string>();
-            List<string> placeholders = new List<string>();
-            List<OracleParameter> parameters = new List<OracleParameter>();
-
-            foreach (DataColumn column in row.Table.Columns)
-            {
-                if (string.Equals(column.ColumnName, rowIdColumnName,
-                    StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                object value = row[column, DataRowVersion.Current];
-                if (value == DBNull.Value) continue;
-
-                string parameterName = $"value{parameters.Count}";
-                columns.Add(QuoteIdentifier(column.ColumnName));
-                placeholders.Add($":{parameterName}");
-                parameters.Add(new OracleParameter(parameterName, value));
-            }
-
-            if (columns.Count == 0)
-            {
-                throw new InvalidOperationException(
-                    $"Enter a value in at least one column before inserting into {tableName}.");
-            }
-
-            using OracleCommand command = new OracleCommand(
-                $"INSERT INTO {QuoteIdentifier(tableName)} " +
-                $"({string.Join(", ", columns)}) VALUES " +
-                $"({string.Join(", ", placeholders)})",
-                connection);
-            command.Transaction = transaction;
-            command.BindByName = true;
-            command.Parameters.AddRange(parameters.ToArray());
-
-            if (command.ExecuteNonQuery() != 1)
-            {
-                throw new InvalidOperationException(
-                    $"Expected to insert one row into {tableName}.");
-            }
-        }
-
-        internal static void DeleteRow(
-            OracleConnection connection,
-            OracleTransaction transaction,
-            string tableName,
-            RowLocator locator)
-        {
-            using OracleCommand command = new OracleCommand(
-                $"DELETE FROM {QuoteIdentifier(tableName)} " +
-                $"WHERE {string.Join(" AND ", locator.WhereClauses)}",
-                connection);
-            command.Transaction = transaction;
-            command.BindByName = true;
-            command.Parameters.AddRange(CloneOracleParameters(locator.Parameters));
-
-            int affectedRows = command.ExecuteNonQuery();
-            if (affectedRows != 1)
-            {
-                throw new InvalidOperationException(
-                    $"Expected to delete one row from {tableName}, but the database reported {affectedRows}.");
-            }
-        }
-
-        internal static void UpdateBlob(
-            OracleConnection connection,
-            OracleTransaction transaction,
-            string tableName,
-            string columnName,
-            RowLocator locator,
-            byte[] bytes)
-        {
-            using OracleCommand command = new OracleCommand(
-                $"UPDATE {QuoteIdentifier(tableName)} " +
-                $"SET {QuoteIdentifier(columnName)} = :blobValue " +
-                $"WHERE {string.Join(" AND ", locator.WhereClauses)}",
-                connection);
-            command.Transaction = transaction;
-            command.BindByName = true;
-            command.Parameters.Add(
-                new OracleParameter("blobValue", OracleDbType.Blob)
-                {
-                    Size = bytes.Length,
-                    Value = bytes
-                });
-            command.Parameters.AddRange(CloneOracleParameters(locator.Parameters));
-
-            int affectedRows = command.ExecuteNonQuery();
-            if (affectedRows != 1)
-            {
-                throw new InvalidOperationException(
-                    $"Expected to update one row in {tableName}, but the database reported {affectedRows}.");
             }
         }
 
@@ -435,7 +257,7 @@ namespace Oraclover
 
         private void BtnDeleteRow_Click(object? sender, EventArgs e)
         {
-            if (currentTable == null ||
+            if (currentTable == null || currentTableName == null ||
                 (currentPrimaryKeyColumns.Count == 0 && !editingWithoutPrimaryKey) ||
                 gridRows.CurrentRow?.DataBoundItem is not DataRowView rowView)
             {
@@ -450,6 +272,20 @@ namespace Oraclover
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
                 return;
+            }
+
+            if (rowView.Row.RowState != DataRowState.Added)
+            {
+                try
+                {
+                    TableEditService.EnsureDeleteSupported(currentTableName, currentColumnTypes);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    MessageBox.Show(this, ex.Message, "Cannot delete row",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
             }
 
             string prompt = rowView.Row.RowState == DataRowState.Added

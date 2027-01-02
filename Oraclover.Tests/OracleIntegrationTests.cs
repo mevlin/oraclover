@@ -1,4 +1,7 @@
 using System.Data;
+using System.Reflection;
+using System.Runtime.ExceptionServices;
+using System.Windows.Forms;
 using Oracle.ManagedDataAccess.Client;
 
 namespace Oraclover.Tests;
@@ -86,6 +89,45 @@ public class OracleIntegrationTests
     }
 
     [OracleDatabaseFact]
+    public void WorksheetReadsQueryResultsInPages()
+    {
+        string connectionString = Environment.GetEnvironmentVariable(
+            OracleDatabaseFactAttribute.ConnectionVariable)!;
+        WorksheetExecutor executor = new WorksheetExecutor(connectionString);
+        try
+        {
+            var (first, _) = executor.ExecuteStatement(
+                "SELECT LEVEL AS TEST_VALUE FROM DUAL CONNECT BY LEVEL <= 1001",
+                SqlStatementKind.Query);
+            using (first)
+            {
+                Assert.NotNull(first);
+                Assert.Equal(500, first.Rows.Count);
+                Assert.Equal(1, Convert.ToInt32(first.Rows[0]["TEST_VALUE"]));
+                Assert.True(executor.HasMoreResultRows);
+            }
+
+            using (DataTable second = executor.ReadNextResults())
+            {
+                Assert.Equal(500, second.Rows.Count);
+                Assert.Equal(501, Convert.ToInt32(second.Rows[0]["TEST_VALUE"]));
+                Assert.True(executor.HasMoreResultRows);
+            }
+
+            using (DataTable last = executor.ReadNextResults())
+            {
+                Assert.Single(last.Rows);
+                Assert.Equal(1001, Convert.ToInt32(last.Rows[0]["TEST_VALUE"]));
+                Assert.False(executor.HasMoreResultRows);
+            }
+        }
+        finally
+        {
+            executor.CloseResults();
+        }
+    }
+
+    [OracleDatabaseFact]
     public void WorksheetReadsTextNullAndDateValues()
     {
         string connectionString = Environment.GetEnvironmentVariable(
@@ -133,8 +175,8 @@ public class OracleIntegrationTests
             using var reader = await command.ExecuteReaderAsync();
             using DataTable table = new DataTable();
 
-            var (fetchedRows, hasMoreRows) = await DatabaseBrowserForm.ReadTableRowsAsync(
-                reader, table, loadAll, CancellationToken.None);
+            var (fetchedRows, hasMoreRows) = await TableRowReader.ReadAsync(
+                reader, table, loadAll ? null : 500, CancellationToken.None);
 
             Assert.Equal(rowCount, fetchedRows);
             Assert.Equal(expectedCount, table.Rows.Count);
@@ -142,6 +184,179 @@ public class OracleIntegrationTests
             Assert.All(table.Rows.Cast<DataRow>(),
                 row => Assert.Equal(DataRowState.Unchanged, row.RowState));
         }
+    }
+
+    [OracleDatabaseFact]
+    public void MetadataPrefetchSkipsStaleTablesAndLoadsCurrentTabs()
+    {
+        Exception? failure = null;
+        Thread thread = new Thread(() =>
+        {
+            try
+            {
+                string connectionString = Environment.GetEnvironmentVariable(
+                    OracleDatabaseFactAttribute.ConnectionVariable)!;
+                using OracleConnection connection = new OracleConnection(connectionString);
+                connection.Open();
+                using OracleCommand selectTable = new OracleCommand(
+                    "SELECT TABLE_NAME FROM USER_TABLES WHERE ROWNUM = 1", connection);
+                if (selectTable.ExecuteScalar() is not string tableName) return;
+                using OracleCommand countColumns = new OracleCommand(
+                    "SELECT COUNT(*) FROM USER_TAB_COLUMNS WHERE TABLE_NAME = :tableName", connection);
+                countColumns.BindByName = true;
+                countColumns.Parameters.Add("tableName", OracleDbType.Varchar2).Value = tableName;
+                int expectedColumns = Convert.ToInt32(countColumns.ExecuteScalar());
+
+                using DatabaseBrowserForm browser = new DatabaseBrowserForm(
+                    connectionString, false, "test", () => { }, () => { });
+                browser.CreateControl();
+                const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
+                Type type = typeof(DatabaseBrowserForm);
+                FieldInfo nameField = type.GetField("currentTableName", instance)!;
+                FieldInfo versionField = type.GetField("metadataRequestVersion", instance)!;
+                SemaphoreSlim gate = (SemaphoreSlim)type.GetField("metadataPrefetchLock", instance)!
+                    .GetValue(browser)!;
+                MethodInfo prefetch = type.GetMethod("PrefetchMetadataAsync", instance)!;
+                gate.Wait();
+                Task stale;
+                Task current;
+                try
+                {
+                    nameField.SetValue(browser, "ORC_MISSING_TABLE");
+                    versionField.SetValue(browser, 1);
+                    stale = (Task)prefetch.Invoke(browser, new object[] { 1 })!;
+                    nameField.SetValue(browser, tableName);
+                    versionField.SetValue(browser, 2);
+                    current = (Task)prefetch.Invoke(browser, new object[] { 2 })!;
+                }
+                finally
+                {
+                    gate.Release();
+                }
+
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                while ((!stale.IsCompleted || !current.IsCompleted) &&
+                    timer.Elapsed < TimeSpan.FromSeconds(90))
+                {
+                    Application.DoEvents();
+                    Thread.Sleep(10);
+                }
+                Assert.True(stale.IsCompleted && current.IsCompleted, "Metadata prefetch timed out.");
+                stale.GetAwaiter().GetResult();
+                current.GetAwaiter().GetResult();
+                var loaded = (HashSet<string>)type.GetField("loadedMetadata", instance)!
+                    .GetValue(browser)!;
+                Assert.Contains("tabColumns", loaded);
+                Assert.Contains("tabConstraints", loaded);
+                Assert.Contains("tabTriggers", loaded);
+                foreach (string field in new[] { "gridColumns", "gridConstraints", "gridTriggers" })
+                {
+                    DataGridView grid = (DataGridView)type.GetField(field, instance)!.GetValue(browser)!;
+                    DataTable data = Assert.IsType<DataTable>(grid.DataSource);
+                    if (field == "gridColumns") Assert.Equal(expectedColumns, data.Rows.Count);
+                    TabPage tab = (TabPage)grid.Parent!;
+                    ((TabControl)tab.Parent!).SelectedTab = tab;
+                    Assert.Same(data, grid.DataSource);
+                }
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(120)), "Metadata prefetch test timed out.");
+        if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [OracleDatabaseFact]
+    public void ConstraintMetadataMatchesOriginalQueryAndResolvesMissingLocalReferences()
+    {
+        Exception? failure = null;
+        Thread thread = new Thread(() =>
+        {
+            try
+            {
+                string connectionString = Environment.GetEnvironmentVariable(
+                    OracleDatabaseFactAttribute.ConnectionVariable)!;
+                using OracleConnection connection = new OracleConnection(connectionString);
+                connection.Open();
+                using DatabaseBrowserForm browser = DatabaseBrowserForm.CreateDemo(() => { }, () => { });
+                const BindingFlags instance = BindingFlags.NonPublic | BindingFlags.Instance;
+                TabPage constraints = (TabPage)typeof(DatabaseBrowserForm)
+                    .GetField("tabConstraints", instance)!.GetValue(browser)!;
+                var request = ((DataGridView Grid, string Query))typeof(DatabaseBrowserForm)
+                    .GetMethod("GetMetadataRequest", instance)!.Invoke(browser, new object[] { constraints })!;
+                MethodInfo load = typeof(DatabaseBrowserForm).GetMethod(
+                    "LoadMetadataTable", BindingFlags.NonPublic | BindingFlags.Static)!;
+
+                using OracleCommand selectTable = new OracleCommand(
+                    "SELECT TABLE_NAME FROM (SELECT TABLE_NAME FROM USER_CONSTRAINTS " +
+                    "WHERE CONSTRAINT_TYPE = 'R' GROUP BY TABLE_NAME ORDER BY COUNT(*) DESC) " +
+                    "WHERE ROWNUM = 1", connection);
+                string tableName = selectTable.ExecuteScalar() as string ?? "ORC_MISSING_TABLE";
+                const string originalQuery =
+                    "SELECT c.CONSTRAINT_NAME, " +
+                    "CASE c.CONSTRAINT_TYPE WHEN 'P' THEN 'PRIMARY KEY' " +
+                    "WHEN 'U' THEN 'UNIQUE' WHEN 'R' THEN 'FOREIGN KEY' " +
+                    "WHEN 'C' THEN 'CHECK' ELSE c.CONSTRAINT_TYPE END AS CONSTRAINT_TYPE, " +
+                    "c.STATUS, c.VALIDATED, cc.COLUMN_NAME, cc.POSITION, " +
+                    "r.OWNER AS REFERENCED_OWNER, r.TABLE_NAME AS REFERENCED_TABLE " +
+                    "FROM USER_CONSTRAINTS c " +
+                    "LEFT JOIN USER_CONS_COLUMNS cc ON cc.CONSTRAINT_NAME = c.CONSTRAINT_NAME " +
+                    "AND cc.TABLE_NAME = c.TABLE_NAME " +
+                    "LEFT JOIN ALL_CONSTRAINTS r ON r.OWNER = c.R_OWNER " +
+                    "AND r.CONSTRAINT_NAME = c.R_CONSTRAINT_NAME " +
+                    "WHERE c.TABLE_NAME = :tableName ORDER BY c.CONSTRAINT_NAME, cc.POSITION";
+                foreach (string name in new[] { tableName, "ORC_MISSING_TABLE" })
+                {
+                    using OracleCommand command = new OracleCommand(originalQuery, connection);
+                    command.BindByName = true;
+                    command.Parameters.Add("tableName", OracleDbType.Varchar2).Value = name;
+                    using OracleDataAdapter adapter = new OracleDataAdapter(command);
+                    using DataTable expected = new DataTable();
+                    adapter.Fill(expected);
+                    using DataTable actual = (DataTable)load.Invoke(
+                        null, new object[] { connection, name, request.Query, true })!;
+                    Assert.Equal(expected.Columns.Cast<DataColumn>().Select(column => column.ColumnName),
+                        actual.Columns.Cast<DataColumn>().Select(column => column.ColumnName));
+                    Assert.Equal(expected.Rows.Count, actual.Rows.Count);
+                    for (int i = 0; i < expected.Rows.Count; i++)
+                        Assert.Equal(expected.Rows[i].ItemArray, actual.Rows[i].ItemArray);
+                }
+
+                using OracleCommand selectReference = new OracleCommand(
+                    "SELECT OWNER, CONSTRAINT_NAME, TABLE_NAME FROM USER_CONSTRAINTS WHERE ROWNUM = 1",
+                    connection);
+                using OracleDataReader reader = selectReference.ExecuteReader();
+                if (reader.Read())
+                {
+                    string owner = reader.GetString(0);
+                    string name = reader.GetString(1);
+                    string referencedTable = reader.GetString(2);
+                    reader.Close();
+                    using DataTable unresolved = new DataTable();
+                    foreach (string column in new[] { "REFERENCED_OWNER", "REFERENCED_TABLE",
+                        "INTERNAL_REF_OWNER", "INTERNAL_REF_NAME" })
+                        unresolved.Columns.Add(column, typeof(string));
+                    unresolved.Rows.Add(DBNull.Value, DBNull.Value, owner, name);
+                    unresolved.Rows.Add(DBNull.Value, DBNull.Value, owner, name);
+                    unresolved.Rows.Add(DBNull.Value, DBNull.Value, owner, "ORC_MISSING_CONSTRAINT");
+                    typeof(DatabaseBrowserForm).GetMethod(
+                        "ResolveConstraintReferences", BindingFlags.NonPublic | BindingFlags.Static)!
+                        .Invoke(null, new object[] { connection, unresolved });
+                    Assert.Equal(owner, unresolved.Rows[0]["REFERENCED_OWNER"]);
+                    Assert.Equal(referencedTable, unresolved.Rows[0]["REFERENCED_TABLE"]);
+                    Assert.Equal(unresolved.Rows[0].ItemArray, unresolved.Rows[1].ItemArray);
+                    Assert.Equal(DBNull.Value, unresolved.Rows[2]["REFERENCED_OWNER"]);
+                    Assert.Equal(DBNull.Value, unresolved.Rows[2]["REFERENCED_TABLE"]);
+                    Assert.Equal(2, unresolved.Columns.Count);
+                }
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(120)), "Constraint metadata test timed out.");
+        if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
     [OracleDatabaseFact]

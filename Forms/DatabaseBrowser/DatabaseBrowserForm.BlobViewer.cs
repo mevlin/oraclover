@@ -15,7 +15,8 @@ namespace Oraclover
             string columnName,
             DataRow row,
             RowLocator locator,
-            BlobPreview preview)
+            BlobPreview preview,
+            byte[]? originalBytes)
         {
             bool canEdit = currentTable != null &&
                 ReferenceEquals(row.Table, currentTable) &&
@@ -333,7 +334,7 @@ namespace Oraclover
                         bytesToStage = Convert.FromBase64String(contentTextBox.Text);
                     }
 
-                    StageBlobEdit(row, columnName, locator, bytesToStage);
+                    StageBlobEdit(row, columnName, locator, bytesToStage, originalBytes);
                     workingPreview = CreateBlobContents(bytesToStage);
                     hasUnstagedChanges = false;
                     stageButton.Enabled = false;

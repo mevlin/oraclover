@@ -43,19 +43,7 @@ namespace Oraclover
                 allTables.Clear();
                 allTables.AddRange(tables);
                 Stopwatch listBindingTimer = Stopwatch.StartNew();
-                lstTables.BeginUpdate();
-                try
-                {
-                    lstTables.Items.Clear();
-                    foreach (TableListEntry table in tables)
-                    {
-                        lstTables.Items.Add(table);
-                    }
-                }
-                finally
-                {
-                    lstTables.EndUpdate();
-                }
+                RebuildTableList(preserveSelection);
                 listBindingTimer.Stop();
                 RecordLoadTiming(
                     "Tables",
@@ -63,7 +51,6 @@ namespace Oraclover
                     listBindingTimer.Elapsed,
                     $"{tables.Count:N0} tables");
 
-                if (preserveSelection) RestoreTableSelection();
                 _ = LoadTableStatisticsAsync(requestVersion);
             }
             catch (Exception ex)
@@ -158,15 +145,13 @@ namespace Oraclover
             }
         }
 
-        private void UpdateTableListStatistics(
+        internal void UpdateTableListStatistics(
             int requestVersion,
             IReadOnlyDictionary<string, TableStatistics> statistics,
             bool failed)
         {
             if (requestVersion != tableListRequestVersion) return;
 
-            Dictionary<string, TableListEntry> updatedTables =
-                new Dictionary<string, TableListEntry>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < allTables.Count; i++)
             {
                 TableListEntry table = allTables[i];
@@ -186,26 +171,77 @@ namespace Oraclover
                 }
 
                 allTables[i] = updated;
-                updatedTables.Add(updated.TableName, updated);
             }
 
+            RebuildTableList();
+        }
+
+        private void RebuildTableList(bool preserveSelection = true)
+        {
+            string? selectedName = preserveSelection
+                ? (lstTables.SelectedItem as TableListEntry)?.TableName ?? currentTableName
+                : null;
+            string searchText = txtSearch.Text.Trim();
+            TableListSort sort = cmbTableSort.SelectedItem is TableSortOption option
+                ? option.Sort
+                : TableListSort.NameAscending;
+            List<TableListEntry> visibleTables = new List<TableListEntry>();
+            foreach (TableListEntry table in allTables)
+            {
+                if (table.TableName.Contains(searchText, StringComparison.OrdinalIgnoreCase))
+                    visibleTables.Add(table);
+            }
+            visibleTables.Sort((left, right) => CompareTableEntries(left, right, sort));
+
+            rebuildingTableList = true;
             lstTables.BeginUpdate();
             try
             {
-                for (int i = 0; i < lstTables.Items.Count; i++)
+                lstTables.Items.Clear();
+                int selectedIndex = -1;
+                foreach (TableListEntry table in visibleTables)
                 {
-                    if (lstTables.Items[i] is not TableListEntry visibleTable) continue;
-                    if (updatedTables.TryGetValue(
-                        visibleTable.TableName, out TableListEntry? updated))
-                    {
-                        lstTables.Items[i] = updated;
-                    }
+                    int index = lstTables.Items.Add(table);
+                    if (string.Equals(table.TableName, selectedName, StringComparison.Ordinal))
+                        selectedIndex = index;
                 }
+                if (selectedIndex >= 0) lstTables.SelectedIndex = selectedIndex;
             }
             finally
             {
                 lstTables.EndUpdate();
+                rebuildingTableList = false;
             }
+        }
+
+        private static int CompareTableEntries(
+            TableListEntry left, TableListEntry right, TableListSort sort)
+        {
+            int result = sort switch
+            {
+                TableListSort.RowsDescending => CompareOptional(left.EstimatedRowCount, right.EstimatedRowCount, true),
+                TableListSort.RowsAscending => CompareOptional(left.EstimatedRowCount, right.EstimatedRowCount, false),
+                TableListSort.SizeDescending => CompareOptional(left.AllocatedBytes, right.AllocatedBytes, true),
+                TableListSort.SizeAscending => CompareOptional(left.AllocatedBytes, right.AllocatedBytes, false),
+                TableListSort.NameDescending => CompareTableNames(right.TableName, left.TableName),
+                _ => CompareTableNames(left.TableName, right.TableName)
+            };
+            return result != 0 ? result : CompareTableNames(left.TableName, right.TableName);
+        }
+
+        private static int CompareOptional(long? left, long? right, bool descending)
+        {
+            if (!left.HasValue) return right.HasValue ? 1 : 0;
+            if (!right.HasValue) return -1;
+            return descending
+                ? right.Value.CompareTo(left.Value)
+                : left.Value.CompareTo(right.Value);
+        }
+
+        private static int CompareTableNames(string left, string right)
+        {
+            int result = StringComparer.OrdinalIgnoreCase.Compare(left, right);
+            return result != 0 ? result : StringComparer.Ordinal.Compare(left, right);
         }
 
         private void LstTables_DrawItem(object? sender, DrawItemEventArgs e)

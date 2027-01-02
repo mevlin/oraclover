@@ -17,6 +17,20 @@ namespace Oraclover
         {
             MenuStrip menuStrip = new MenuStrip();
             ToolStripMenuItem viewMenu = new ToolStripMenuItem("View");
+            ToolStripMenuItem findTableItem = new ToolStripMenuItem("Find table")
+            {
+                ShortcutKeys = Keys.Control | Keys.Shift | Keys.F
+            };
+            ToolStripMenuItem filterRowsItem = new ToolStripMenuItem("Filter loaded rows")
+            {
+                ShortcutKeys = Keys.Control | Keys.F,
+                Enabled = txtRowFilter.Enabled
+            };
+            ToolStripMenuItem refreshTableItem = new ToolStripMenuItem("Refresh current table")
+            {
+                ShortcutKeys = Keys.F5,
+                Enabled = btnRefreshTable.Enabled
+            };
             ToolStripMenuItem monospaceGridItem =
                 new ToolStripMenuItem("Monospace data grid")
                 {
@@ -25,11 +39,7 @@ namespace Oraclover
                 };
             ToolStripMenuItem diagnosticsMenu = new ToolStripMenuItem("Diagnostics");
             ToolStripMenuItem sqlWorksheetItem = new ToolStripMenuItem("SQL Worksheet...");
-            ToolStripMenuItem invalidObjectsMenu = new ToolStripMenuItem("Invalid Objects");
-            ToolStripMenuItem viewInvalidObjectsItem =
-                new ToolStripMenuItem("View invalid objects");
-            ToolStripMenuItem recompileInvalidObjectsItem =
-                new ToolStripMenuItem("Recompile invalid objects...");
+            ToolStripMenuItem invalidObjectsItem = new ToolStripMenuItem("Invalid Objects");
             ToolStripMenuItem databaseLocksItem = new ToolStripMenuItem("Blocking Sessions");
             ToolStripMenuItem sessionsItem = new ToolStripMenuItem("Current User Sessions");
             ToolStripMenuItem copyLoadTimingReportItem =
@@ -50,13 +60,25 @@ namespace Oraclover
             {
                 Alignment = ToolStripItemAlignment.Right
             };
-            if (isDemoMode)
-            {
-                recompileInvalidObjectsItem.Enabled = false;
-            }
-
             monospaceGridItem.CheckedChanged += (_, _) =>
                 SetGridMonospace(monospaceGridItem.Checked);
+            findTableItem.Click += (_, _) =>
+            {
+                txtSearch.Focus();
+                txtSearch.SelectAll();
+            };
+            filterRowsItem.Click += (_, _) =>
+            {
+                txtRowFilter.Focus();
+                txtRowFilter.SelectAll();
+            };
+            refreshTableItem.Click += (_, _) => btnRefreshTable.PerformClick();
+            txtRowFilter.EnabledChanged += (_, _) => filterRowsItem.Enabled = txtRowFilter.Enabled;
+            btnRefreshTable.EnabledChanged += (_, _) => refreshTableItem.Enabled = btnRefreshTable.Enabled;
+            viewMenu.DropDownItems.Add(findTableItem);
+            viewMenu.DropDownItems.Add(filterRowsItem);
+            viewMenu.DropDownItems.Add(refreshTableItem);
+            viewMenu.DropDownItems.Add(new ToolStripSeparator());
             viewMenu.DropDownItems.Add(monospaceGridItem);
             sqlWorksheetItem.Click += (_, _) =>
             {
@@ -86,9 +108,7 @@ namespace Oraclover
                 browser.FormClosed += (_, _) => openObjectBrowsers.Remove(browser);
                 browser.Show(this);
             };
-            viewInvalidObjectsItem.Click += (_, _) => ShowInvalidObjects();
-            recompileInvalidObjectsItem.Click += async (_, _) =>
-                await RecompileInvalidObjectsAsync(recompileInvalidObjectsItem);
+            invalidObjectsItem.Click += (_, _) => ShowInvalidObjects();
             databaseLocksItem.Click += (_, _) => ShowDiagnostic(
                 "Blocking Sessions", BlockingSessionsService.Query, blockingSessions: true);
             sessionsItem.Click += (_, _) => ShowDiagnostic(
@@ -120,9 +140,7 @@ namespace Oraclover
 
             diagnosticsMenu.DropDownItems.Add(sqlWorksheetItem);
             diagnosticsMenu.DropDownItems.Add(new ToolStripSeparator());
-            invalidObjectsMenu.DropDownItems.Add(viewInvalidObjectsItem);
-            invalidObjectsMenu.DropDownItems.Add(recompileInvalidObjectsItem);
-            diagnosticsMenu.DropDownItems.Add(invalidObjectsMenu);
+            diagnosticsMenu.DropDownItems.Add(invalidObjectsItem);
             diagnosticsMenu.DropDownItems.Add(databaseLocksItem);
             diagnosticsMenu.DropDownItems.Add(sessionsItem);
             diagnosticsMenu.DropDownItems.Add(new ToolStripSeparator());
@@ -258,64 +276,6 @@ namespace Oraclover
                     "Load timing report",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
-            }
-        }
-
-        private async Task RecompileInvalidObjectsAsync(
-            ToolStripMenuItem recompileMenuItem)
-        {
-            if (MessageBox.Show(
-                    this,
-                    "Attempt to recompile all invalid objects owned by the connected user? " +
-                    "Oracle DDL commits implicitly and recompilation can affect dependent objects. " +
-                    "Objects that still have compilation errors will remain invalid.",
-                    "Recompile invalid objects",
-                    MessageBoxButtons.YesNo,
-                    MessageBoxIcon.Warning,
-                    MessageBoxDefaultButton.Button2) != DialogResult.Yes)
-            {
-                return;
-            }
-
-            recompileMenuItem.Enabled = false;
-            UseWaitCursor = true;
-            try
-            {
-                int remainingInvalidObjects = await Task.Run(() =>
-                    InvalidObjectsService.RecompileAll(connectionString));
-
-                MessageBox.Show(
-                    this,
-                    remainingInvalidObjects == 0
-                        ? "Recompilation completed. No invalid objects remain."
-                        : $"Recompilation completed. {remainingInvalidObjects:N0} " +
-                            "invalid object(s) remain; review their compilation errors.",
-                    "Recompilation complete",
-                    MessageBoxButtons.OK,
-                    remainingInvalidObjects == 0
-                        ? MessageBoxIcon.Information
-                        : MessageBoxIcon.Warning);
-                ShowInvalidObjects();
-            }
-            catch (Exception ex)
-            {
-                AppErrorLog.Write(ex, "Recompiling invalid objects");
-                MessageBox.Show(
-                    this,
-                    $"Unable to recompile invalid objects: {ex.Message}" +
-                        $"{Environment.NewLine}{Environment.NewLine}" +
-                        $"Diagnostic details: {AppErrorLog.LogFilePath}",
-                    "Recompilation failed",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error);
-            }
-            finally
-            {
-                if (!IsDisposed && !Disposing)
-                {
-                    recompileMenuItem.Enabled = true;
-                    UseWaitCursor = false;
-                }
             }
         }
 

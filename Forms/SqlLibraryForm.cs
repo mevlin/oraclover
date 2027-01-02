@@ -11,6 +11,12 @@ namespace Oraclover
         private readonly bool favorites;
         private readonly ListBox entries = new ListBox();
         private readonly TextBox preview = new TextBox();
+        private readonly CheckBox historyEnabled = new CheckBox
+        {
+            AutoSize = true,
+            Text = "Record SQL history",
+            Margin = new Padding(12, 8, 3, 3)
+        };
         public string? SelectedSql { get; private set; }
 
         private sealed record Entry(string Sql)
@@ -57,6 +63,8 @@ namespace Oraclover
             commands.Controls.Add(load);
             commands.Controls.Add(remove);
             commands.Controls.Add(favorite);
+            historyEnabled.Visible = !favorites;
+            commands.Controls.Add(historyEnabled);
             Controls.Add(split);
             Controls.Add(commands);
 
@@ -66,6 +74,7 @@ namespace Oraclover
             load.Click += (_, _) => LoadSelection();
             remove.Click += (_, _) => ChangeSelection(false);
             favorite.Click += (_, _) => ChangeSelection(true);
+            historyEnabled.Click += (_, _) => ChangeHistorySetting();
             ThemeManager.Apply(this, ThemeManager.CurrentProfile);
             ReloadEntries();
         }
@@ -94,11 +103,27 @@ namespace Oraclover
             }
         }
 
+        private void ChangeHistorySetting()
+        {
+            try
+            {
+                LocalDataStore.SetHistoryEnabled(historyEnabled.Checked);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                or JsonException or NotSupportedException)
+            {
+                historyEnabled.Checked = !historyEnabled.Checked;
+                ReportError(ex);
+            }
+        }
+
         private void ReloadEntries()
         {
             try
             {
                 WorksheetData data = LocalDataStore.LoadWorksheet();
+                historyEnabled.Checked = data.HistoryEnabled;
+                historyEnabled.Enabled = true;
                 entries.Items.Clear();
                 foreach (string sql in favorites ? data.Favorites : data.History)
                 {
@@ -109,6 +134,7 @@ namespace Oraclover
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
                 or JsonException or NotSupportedException)
             {
+                historyEnabled.Enabled = false;
                 ReportError(ex);
             }
         }

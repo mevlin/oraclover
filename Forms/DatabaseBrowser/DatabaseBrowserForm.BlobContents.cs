@@ -32,11 +32,12 @@ namespace Oraclover
             DataRow row,
             string columnName,
             RowLocator locator,
-            byte[] bytes)
+            byte[] bytes,
+            byte[]? originalBytes)
         {
             PendingBlobEdit? existing = FindPendingBlobEdit(row, columnName);
             PendingBlobEdit staged = new PendingBlobEdit(
-                row, columnName, locator, bytes);
+                row, columnName, locator, bytes, originalBytes);
             if (existing == null)
             {
                 pendingBlobEdits.Add(staged);
@@ -47,31 +48,12 @@ namespace Oraclover
             }
         }
 
-        private static OracleParameter[] CloneOracleParameters(
-            IReadOnlyList<OracleParameter> parameters)
-        {
-            OracleParameter[] copies = new OracleParameter[parameters.Count];
-            for (int i = 0; i < parameters.Count; i++)
-            {
-                OracleParameter parameter = parameters[i];
-                copies[i] = new OracleParameter(
-                    parameter.ParameterName, parameter.OracleDbType)
-                {
-                    Direction = parameter.Direction,
-                    Size = parameter.Size,
-                    Value = parameter.Value
-                };
-            }
-
-            return copies;
-        }
-
-        private async Task<BlobPreview> LoadBlobContentsAsync(
+        private async Task<(BlobPreview Preview, byte[]? OriginalBytes)> LoadBlobContentsAsync(
             string tableName,
             string columnName,
             RowLocator locator)
         {
-            return await Task.Run(() =>
+            return await Task.Run<(BlobPreview Preview, byte[]? OriginalBytes)>(() =>
             {
                 using OracleConnection connection = new OracleConnection(connectionString);
                 connection.Open();
@@ -82,11 +64,20 @@ namespace Oraclover
                     connection);
                 lengthCommand.BindByName = true;
                 lengthCommand.Parameters.AddRange(
-                    CloneOracleParameters(locator.Parameters));
-                object? lengthValue = lengthCommand.ExecuteScalar();
-                if (lengthValue == null || lengthValue == DBNull.Value)
+                    locator.CloneParameters());
+                object lengthValue;
+                using (OracleDataReader lengthReader = lengthCommand.ExecuteReader())
                 {
-                    return CreateBlobContents(Array.Empty<byte>());
+                    if (!lengthReader.Read())
+                    {
+                        throw new InvalidOperationException(
+                            "The selected row no longer exists. Refresh the table and try again.");
+                    }
+                    if (lengthReader.IsDBNull(0))
+                    {
+                        return (CreateBlobContents(Array.Empty<byte>()), null);
+                    }
+                    lengthValue = lengthReader.GetValue(0);
                 }
 
                 long blobLength = Convert.ToInt64(
@@ -101,7 +92,7 @@ namespace Oraclover
                 byte[] blobBytes = new byte[(int)blobLength];
                 if (blobBytes.Length == 0)
                 {
-                    return CreateBlobContents(blobBytes);
+                    return (CreateBlobContents(blobBytes), blobBytes);
                 }
 
                 string quotedColumn = QuoteIdentifier(columnName);
@@ -113,7 +104,7 @@ namespace Oraclover
                     connection);
                 chunkCommand.BindByName = true;
                 chunkCommand.Parameters.AddRange(
-                    CloneOracleParameters(locator.Parameters));
+                    locator.CloneParameters());
                 OracleParameter offsetParameter = chunkCommand.Parameters.Add(
                     "lobOffset", OracleDbType.Int64);
 
@@ -145,7 +136,7 @@ namespace Oraclover
                     bytesRead += chunk.Length;
                 }
 
-                return CreateBlobContents(blobBytes);
+                return (CreateBlobContents(blobBytes), blobBytes);
             });
         }
 
@@ -412,7 +403,7 @@ namespace Oraclover
                         connection);
                     lengthCommand.BindByName = true;
                     lengthCommand.Parameters.AddRange(
-                        CloneOracleParameters(locator.Parameters));
+                        locator.CloneParameters());
 
                     object? lengthValue = lengthCommand.ExecuteScalar();
                     if (lengthValue == null || lengthValue == DBNull.Value)
@@ -429,7 +420,7 @@ namespace Oraclover
                         connection);
                     chunkCommand.BindByName = true;
                     chunkCommand.Parameters.AddRange(
-                        CloneOracleParameters(locator.Parameters));
+                        locator.CloneParameters());
                     OracleParameter offsetParameter = chunkCommand.Parameters.Add(
                         "lobOffset", OracleDbType.Int64);
 

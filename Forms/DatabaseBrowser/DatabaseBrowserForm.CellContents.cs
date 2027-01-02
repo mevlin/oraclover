@@ -78,11 +78,11 @@ namespace Oraclover
                     {
                         PendingBlobEdit? pendingEdit =
                             FindPendingBlobEdit(row, columnName);
-                        BlobPreview blobContents = pendingEdit == null
+                        (BlobPreview blobContents, byte[]? originalBytes) = pendingEdit == null
                             ? await LoadBlobContentsAsync(tableName, columnName, locator)
-                            : CreateBlobContents(pendingEdit.Bytes);
+                            : (CreateBlobContents(pendingEdit.Bytes), pendingEdit.OriginalBytes);
                         ShowBlobContentsWindow(
-                            tableName, columnName, row, locator, blobContents);
+                            tableName, columnName, row, locator, blobContents, originalBytes);
                     }
                     finally
                     {
@@ -146,7 +146,7 @@ namespace Oraclover
                     $"WHERE {string.Join(" AND ", locator.WhereClauses)}",
                     connection);
                 command.BindByName = true;
-                command.Parameters.AddRange(CloneOracleParameters(locator.Parameters));
+                command.Parameters.AddRange(locator.CloneParameters());
                 return FormatCellContents(command.ExecuteScalar());
             });
         }

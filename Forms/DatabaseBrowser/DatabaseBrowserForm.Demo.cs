@@ -18,8 +18,8 @@ namespace Oraclover
                 using DataTable table = DemoData.CreateTable(name);
                 TableListEntry entry = new TableListEntry(name, table.Rows.Count, null, true);
                 allTables.Add(entry);
-                lstTables.Items.Add(entry);
             }
+            RebuildTableList();
             if (lstTables.Items.Count > 0) lstTables.SelectedIndex = 0;
         }
 
@@ -36,6 +36,7 @@ namespace Oraclover
             exactTableRowCount = table.Rows.Count;
             currentPrimaryKeyColumns = new List<string> { table.Columns[0].ColumnName };
             currentUniqueKeyColumns = new List<string>();
+            currentColumnTypes.Clear();
             currentLargeObjectColumns.Clear();
             currentBlobColumns.Clear();
             currentRowIdColumnName = null;

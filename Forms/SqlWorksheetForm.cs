@@ -28,6 +28,7 @@ namespace Oraclover
         private readonly Button historyButton;
         private readonly Button favoritesButton;
         private readonly Button saveFavoriteButton;
+        private readonly Button loadMoreButton;
         private readonly ProgressBar activity;
         private readonly System.Windows.Forms.Timer activityTimer = new System.Windows.Forms.Timer();
         private readonly Stopwatch operationTime = new Stopwatch();
@@ -150,6 +151,16 @@ namespace Oraclover
                 Text = "Ready",
                 TextAlign = ContentAlignment.MiddleLeft
             };
+            loadMoreButton = new Button
+            {
+                Dock = DockStyle.Right,
+                Enabled = false,
+                Text = "Load more rows",
+                Width = 120
+            };
+            Panel resultStatus = new Panel { Dock = DockStyle.Fill };
+            resultStatus.Controls.Add(statusLabel);
+            resultStatus.Controls.Add(loadMoreButton);
 
             TableLayoutPanel layout = new TableLayoutPanel
             {
@@ -173,7 +184,7 @@ namespace Oraclover
             editorSplit.Panel2.Controls.Add(resultsGrid);
             editorSplit.Panel2.Controls.Add(commands);
             layout.Controls.Add(editorSplit, 0, 0);
-            layout.Controls.Add(statusLabel, 0, 1);
+            layout.Controls.Add(resultStatus, 0, 1);
             Controls.Add(layout);
             if (connectionIdentity != null)
             {
@@ -198,6 +209,7 @@ namespace Oraclover
             historyButton.Click += (_, _) => ShowSqlLibrary(false);
             favoritesButton.Click += (_, _) => ShowSqlLibrary(true);
             saveFavoriteButton.Click += (_, _) => SaveFavorite();
+            loadMoreButton.Click += async (_, _) => await LoadMoreResultsAsync();
             activityTimer.Interval = 250;
             activityTimer.Tick += (_, _) => UpdateActivityStatus();
             Disposed += (_, _) => activityTimer.Dispose();
@@ -300,7 +312,8 @@ namespace Oraclover
                     resultsGrid.DataSource = results;
                     string result = kind switch
                     {
-                        SqlStatementKind.Query => $"Query returned {results!.Rows.Count} row(s)." +
+                        SqlStatementKind.Query => $"Loaded {results!.Rows.Count} row(s)." +
+                            (executor.HasMoreResultRows ? " More rows are available." : "") +
                             (executor.PendingTransaction == null ? "" : " DML changes are still pending."),
                         SqlStatementKind.Dml => $"{affected} row(s) affected. Changes are pending; commit or roll back.",
                         _ => "DDL executed. Oracle committed it implicitly."
@@ -317,6 +330,42 @@ namespace Oraclover
                     $"{completed} statement(s) completed. {ex.Message}", "SQL Worksheet",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
                 statusLabel.Text = $"SQL failed after {completed} statement(s).";
+            }
+            finally
+            {
+                SetBusy(false);
+            }
+        }
+
+        private async Task LoadMoreResultsAsync()
+        {
+            if (isDemoMode || busy || !executor.HasMoreResultRows) return;
+            SetBusy(true, "Loading more rows");
+            try
+            {
+                if (resultsGrid.DataSource is not DataTable results)
+                    throw new InvalidOperationException("The worksheet result table is unavailable.");
+                using DataTable page = await Task.Run(executor.ReadNextResults);
+                WorksheetResultReader.AppendPage(results, page);
+                statusLabel.Text = $"Loaded {results.Rows.Count} row(s)." +
+                    (executor.HasMoreResultRows ? " More rows are available." : "") +
+                    (executor.PendingTransaction == null ? "" : " DML changes are still pending.");
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    await Task.Run(executor.CloseResults);
+                }
+                catch (Exception closeException)
+                {
+                    ex = new AggregateException("Loading and closing SQL results failed.", ex, closeException);
+                }
+                AppErrorLog.Write(ex, "Loading additional SQL worksheet rows");
+                statusLabel.Text = "Unable to load additional rows; rerun the query to retry.";
+                MessageBox.Show(this, $"Unable to load additional rows: {ex.Message}" +
+                    Environment.NewLine + "Rerun the query to retry.", "SQL Worksheet",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally
             {
@@ -376,6 +425,7 @@ namespace Oraclover
             historyButton.Enabled = !value;
             favoritesButton.Enabled = !value;
             saveFavoriteButton.Enabled = !value;
+            loadMoreButton.Enabled = !value && executor.HasMoreResultRows;
             commitButton.Enabled = !value && executor.PendingTransaction != null;
             rollbackButton.Enabled = !value && executor.PendingTransaction != null;
             activity.Visible = value;
@@ -414,6 +464,7 @@ namespace Oraclover
             {
                 await Task.Run(() =>
                 {
+                    executor.CloseResults();
                     if (commit) transaction.Commit();
                     else transaction.Rollback();
                 });
@@ -465,7 +516,21 @@ namespace Oraclover
                     "SQL Worksheet", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            if (executor.PendingTransaction == null || closeAfterRollback) return;
+            if (executor.PendingTransaction == null || closeAfterRollback)
+            {
+                try
+                {
+                    executor.CloseResults();
+                }
+                catch (Exception ex)
+                {
+                    AppErrorLog.Write(ex, "Closing SQL worksheet results");
+                    MessageBox.Show(this, $"Unable to close SQL results: {ex.Message}",
+                        "SQL Worksheet", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    e.Cancel = true;
+                }
+                return;
+            }
             e.Cancel = true;
             if (MessageBox.Show(this,
                 "There are uncommitted DML changes. Roll them back before closing?",

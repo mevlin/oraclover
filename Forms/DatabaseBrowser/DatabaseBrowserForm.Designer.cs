@@ -6,6 +6,9 @@ namespace Oraclover
     {
         private System.ComponentModel.IContainer? components = null;
         private System.Windows.Forms.ListBox lstTables = null!;
+        private System.Windows.Forms.Panel tableSortPanel = null!;
+        private System.Windows.Forms.Label lblTableSort = null!;
+        private System.Windows.Forms.ComboBox cmbTableSort = null!;
         private System.Windows.Forms.Label lblStatus = null!;
         private System.Windows.Forms.Label lblTableSummary = null!;
         private System.Windows.Forms.TextBox txtSearch = null!;
@@ -22,6 +25,7 @@ namespace Oraclover
         private System.Windows.Forms.Panel tableInfoPanel = null!;
         private System.Windows.Forms.Label lblTableInfo = null!;
         private System.Windows.Forms.Button btnLoadAllRows = null!;
+        private System.Windows.Forms.Button btnLoadMoreRows = null!;
         private System.Windows.Forms.FlowLayoutPanel actionPanel = null!;
         private System.Windows.Forms.Button btnAddRow = null!;
         private System.Windows.Forms.Button btnDeleteRow = null!;
@@ -54,6 +58,9 @@ namespace Oraclover
         private void InitializeComponent()
         {
             lstTables = new System.Windows.Forms.ListBox();
+            tableSortPanel = new System.Windows.Forms.Panel();
+            lblTableSort = new System.Windows.Forms.Label();
+            cmbTableSort = new System.Windows.Forms.ComboBox();
             lblStatus = new System.Windows.Forms.Label();
             lblTableSummary = new System.Windows.Forms.Label();
             txtSearch = new System.Windows.Forms.TextBox();
@@ -66,10 +73,11 @@ namespace Oraclover
             btnRefreshTable = new System.Windows.Forms.Button();
             btnExportCsv = new System.Windows.Forms.Button();
             tabHeaderFill = new System.Windows.Forms.Panel();
-            gridRows = new System.Windows.Forms.DataGridView();
+            gridRows = new BufferedTableGrid();
             tableInfoPanel = new System.Windows.Forms.Panel();
             lblTableInfo = new System.Windows.Forms.Label();
             btnLoadAllRows = new System.Windows.Forms.Button();
+            btnLoadMoreRows = new System.Windows.Forms.Button();
             actionPanel = new System.Windows.Forms.FlowLayoutPanel();
             btnAddRow = new System.Windows.Forms.Button();
             btnDeleteRow = new System.Windows.Forms.Button();
@@ -145,6 +153,7 @@ namespace Oraclover
             splitBrowser.Location = new System.Drawing.Point(10, 100);
             splitBrowser.Name = "splitBrowser";
             splitBrowser.Panel1.Controls.Add(lstTables);
+            splitBrowser.Panel1.Controls.Add(tableSortPanel);
             splitBrowser.Panel1MinSize = 160;
             splitBrowser.Panel2.Controls.Add(tabTableView);
             splitBrowser.Panel2.Controls.Add(tabHeaderFill);
@@ -157,6 +166,25 @@ namespace Oraclover
             lstTables.ItemHeight = 15;
             lstTables.Name = "lstTables";
             lstTables.TabIndex = 0;
+
+            tableSortPanel.Controls.Add(cmbTableSort);
+            tableSortPanel.Controls.Add(lblTableSort);
+            tableSortPanel.Dock = System.Windows.Forms.DockStyle.Top;
+            tableSortPanel.Height = 30;
+            tableSortPanel.Name = "tableSortPanel";
+            tableSortPanel.Padding = new System.Windows.Forms.Padding(0, 0, 0, 5);
+
+            lblTableSort.Dock = System.Windows.Forms.DockStyle.Left;
+            lblTableSort.Name = "lblTableSort";
+            lblTableSort.Size = new System.Drawing.Size(50, 25);
+            lblTableSort.Text = "Sort by:";
+            lblTableSort.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
+
+            cmbTableSort.Dock = System.Windows.Forms.DockStyle.Fill;
+            cmbTableSort.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
+            cmbTableSort.Name = "cmbTableSort";
+            cmbTableSort.AccessibleName = "Sort tables";
+            cmbTableSort.TabIndex = 0;
 
             tableToolbar.Controls.Add(txtRowFilter);
             tableToolbar.Controls.Add(lblWhere);
@@ -319,6 +347,7 @@ namespace Oraclover
             ConfigureMetadataGrid(gridTableDetails, "gridTableDetails");
 
             tableInfoPanel.Controls.Add(btnLoadAllRows);
+            tableInfoPanel.Controls.Add(btnLoadMoreRows);
             tableInfoPanel.Controls.Add(lblTableInfo);
 
             lblTableInfo.Dock = System.Windows.Forms.DockStyle.Fill;
@@ -337,6 +366,15 @@ namespace Oraclover
             btnLoadAllRows.Text = "Load all rows";
             btnLoadAllRows.UseVisualStyleBackColor = true;
             btnLoadAllRows.Visible = false;
+
+            btnLoadMoreRows.Dock = System.Windows.Forms.DockStyle.Right;
+            btnLoadMoreRows.Enabled = false;
+            btnLoadMoreRows.Name = "btnLoadMoreRows";
+            btnLoadMoreRows.Size = new System.Drawing.Size(116, 32);
+            btnLoadMoreRows.TabIndex = 3;
+            btnLoadMoreRows.Text = "Load more rows";
+            btnLoadMoreRows.UseVisualStyleBackColor = true;
+            btnLoadMoreRows.Visible = false;
 
             actionPanel.Controls.Add(btnRollback);
             actionPanel.Controls.Add(btnCommit);
@@ -439,21 +477,7 @@ namespace Oraclover
 
         private void TxtSearch_TextChanged(object? sender, System.EventArgs e)
         {
-            string searchText = txtSearch.Text.Trim();
-            lstTables.BeginUpdate();
-            lstTables.Items.Clear();
-
-            foreach (TableListEntry table in allTables)
-            {
-                if (table.TableName.Contains(
-                    searchText, System.StringComparison.OrdinalIgnoreCase))
-                {
-                    lstTables.Items.Add(table);
-                }
-            }
-
-            lstTables.EndUpdate();
-            RestoreTableSelection();
+            RebuildTableList();
         }
     }
 }

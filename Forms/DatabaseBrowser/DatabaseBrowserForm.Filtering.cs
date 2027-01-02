@@ -1,13 +1,170 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Diagnostics;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace Oraclover
 {
     public partial class DatabaseBrowserForm
     {
+        private void CloseTablePageCursor()
+        {
+            TablePageCursor? cursor = tablePageCursor;
+            tablePageCursor = null;
+            cursor?.Dispose();
+        }
+
+        private async void BtnLoadMoreRows_Click(object? sender, EventArgs e)
+        {
+            if (currentTable == null || currentTableName == null || tablePageCursor == null ||
+                tableLoadCancellation != null || committingTableChanges) return;
+            if (!gridRows.EndEdit())
+            {
+                MessageBox.Show("Correct the invalid cell value before loading more rows.",
+                    "Cannot load rows", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            DataTable table = currentTable;
+            string tableName = currentTableName;
+            TablePageCursor cursor = tablePageCursor;
+            bool closeCursor = false;
+            bool tablesWereEnabled = lstTables.Enabled;
+            bool searchWasEnabled = txtSearch.Enabled;
+            bool sortWasEnabled = cmbTableSort.Enabled;
+            bool toolbarWasEnabled = tableToolbar.Enabled;
+            bool actionsWereEnabled = actionPanel.Enabled;
+            bool gridWasEnabled = gridRows.Enabled;
+            using CancellationTokenSource cancellation = new CancellationTokenSource();
+            tableLoadCancellation = cancellation;
+            btnCancelTableLoad.Enabled = true;
+            gridLoadingLabel.Text = "Loading more rows...";
+            btnLoadAllRows.Enabled = false;
+            btnLoadMoreRows.Enabled = false;
+            lstTables.Enabled = false;
+            txtSearch.Enabled = false;
+            cmbTableSort.Enabled = false;
+            tableToolbar.Enabled = false;
+            actionPanel.Enabled = false;
+            gridRows.Enabled = false;
+            gridLoadingPanel.Visible = true;
+            gridLoadingPanel.BringToFront();
+            UseWaitCursor = true;
+
+            try
+            {
+                Stopwatch fetchTimer = Stopwatch.StartNew();
+                using DataTable page = await Task.Run(
+                    () => cursor.ReadPageAsync(cancellation.Token));
+                RecordLoadTiming("Table data", $"Fetch next page: {tableName}",
+                    fetchTimer.Elapsed, $"{page.Rows.Count:N0} rows");
+                cancellation.Token.ThrowIfCancellationRequested();
+                if (IsDisposed || Disposing) return;
+
+                MeasureLoad("Grid", $"Append page: {tableName}", () =>
+                {
+                    AppendTablePage(table, page);
+                    return page.Rows.Count;
+                }, count => $"{count:N0} rows");
+
+                hasMoreRows = cursor.HasMoreRows;
+                if (!hasMoreRows) CloseTablePageCursor();
+                UpdateActionButtons();
+            }
+            catch (Exception ex) when (IsExpectedTableLoadCancellation(ex, cancellation.Token))
+            {
+                closeCursor = true;
+                if (!IsDisposed && !Disposing)
+                {
+                    MessageBox.Show(this,
+                        "Loading was cancelled. Previously loaded rows and staged changes are preserved. " +
+                        "Refresh or use Load all rows to fetch additional rows.",
+                        "Loading cancelled", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+            }
+            catch (Exception ex)
+            {
+                closeCursor = true;
+                AppErrorLog.Write(ex, $"Loading more rows from table: {tableName}");
+                if (!IsDisposed && !Disposing)
+                {
+                    MessageBox.Show(this,
+                        $"Unable to load more rows: {ex.Message}{Environment.NewLine}" +
+                        "Previously loaded rows and staged changes are preserved. Refresh or use Load all rows to retry.",
+                        "Error loading rows", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+            finally
+            {
+                if (tableLoadCancellationCallbacks != null)
+                {
+                    try { await tableLoadCancellationCallbacks; }
+                    catch (Exception ex) { AppErrorLog.Write(ex, $"Cancelling table load: {tableName}"); }
+                    tableLoadCancellationCallbacks = null;
+                }
+                tableLoadCancellation = null;
+                if (closeCursor) CloseTablePageCursor();
+                if (IsDisposed || Disposing)
+                {
+                    CloseTablePageCursor();
+                }
+                else
+                {
+                    lstTables.Enabled = tablesWereEnabled;
+                    txtSearch.Enabled = searchWasEnabled;
+                    cmbTableSort.Enabled = sortWasEnabled;
+                    tableToolbar.Enabled = toolbarWasEnabled;
+                    actionPanel.Enabled = actionsWereEnabled;
+                    gridRows.Enabled = gridWasEnabled;
+                    gridLoadingPanel.Visible = false;
+                    UseWaitCursor = false;
+                    UpdateActionButtons();
+                }
+            }
+        }
+
+        private void AppendTablePage(DataTable table, DataTable page)
+        {
+            DataRowView? currentRow = gridRows.CurrentRow?.DataBoundItem as DataRowView;
+            if (currentRow?.Row.HasVersion(DataRowVersion.Proposed) == true)
+            {
+                TablePageCursor.AppendPage(table, page);
+                return;
+            }
+
+            int currentColumn = gridRows.CurrentCell?.ColumnIndex ?? -1;
+            int firstIndex = gridRows.FirstDisplayedScrollingRowIndex;
+            DataRowView? firstRow = firstIndex >= 0
+                ? gridRows.Rows[firstIndex].DataBoundItem as DataRowView
+                : null;
+            int horizontalOffset = gridRows.HorizontalScrollingOffset;
+            tableRowsBinding.RaiseListChangedEvents = false;
+            try
+            {
+                TablePageCursor.AppendPage(table, page);
+            }
+            finally
+            {
+                tableRowsBinding.RaiseListChangedEvents = true;
+                tableRowsBinding.ResetBindings(false);
+                int currentIndex = currentRow == null ? -1 : tableRowsBinding.IndexOf(currentRow);
+                if (currentIndex >= 0 && currentColumn >= 0 &&
+                    gridRows.Columns[currentColumn].Visible)
+                {
+                    gridRows.CurrentCell = gridRows.Rows[currentIndex].Cells[currentColumn];
+                }
+
+                int firstRowIndex = firstRow == null ? -1 : tableRowsBinding.IndexOf(firstRow);
+                if (firstRowIndex >= 0)
+                    gridRows.FirstDisplayedScrollingRowIndex = firstRowIndex;
+                gridRows.HorizontalScrollingOffset = horizontalOffset;
+            }
+        }
+
         private async void BtnLoadAllRows_Click(object? sender, EventArgs e)
         {
             if (currentTableName == null || !hasMoreRows) return;

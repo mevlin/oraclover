@@ -5,9 +5,14 @@ namespace Oraclover;
 
 internal sealed class WorksheetExecutor
 {
+    private const int ResultPageSize = 500;
     private readonly string connectionString;
     private OracleConnection? transactionConnection;
     private OracleTransaction? pendingTransaction;
+    private OracleConnection? resultConnection;
+    private OracleCommand? resultCommand;
+    private OracleDataReader? resultReader;
+    private WorksheetResultReader? resultPages;
 
     public WorksheetExecutor(string connectionString)
     {
@@ -16,6 +21,7 @@ internal sealed class WorksheetExecutor
 
     public OracleConnection? TransactionConnection => transactionConnection;
     public OracleTransaction? PendingTransaction => pendingTransaction;
+    public bool HasMoreResultRows => resultPages?.HasMoreRows == true;
 
     public void ClearTransaction()
     {
@@ -26,27 +32,36 @@ internal sealed class WorksheetExecutor
     public (DataTable? Results, int Affected) ExecuteStatement(
         string statement, SqlStatementKind kind)
     {
+        CloseResults();
         if (kind == SqlStatementKind.Query)
         {
-            DataTable results = new DataTable();
-            if (pendingTransaction != null && transactionConnection != null)
+            try
             {
-                using OracleCommand command = new OracleCommand(statement, transactionConnection)
+                OracleConnection connection;
+                if (pendingTransaction != null && transactionConnection != null)
+                {
+                    connection = transactionConnection;
+                }
+                else
+                {
+                    resultConnection = new OracleConnection(connectionString);
+                    resultConnection.Open();
+                    connection = resultConnection;
+                }
+
+                resultCommand = new OracleCommand(statement, connection)
                 {
                     Transaction = pendingTransaction
                 };
-                using OracleDataReader reader = command.ExecuteReader();
-                results.Load(reader);
+                resultReader = resultCommand.ExecuteReader();
+                resultPages = new WorksheetResultReader(resultReader, ResultPageSize);
+                return (ReadNextResults(), 0);
             }
-            else
+            catch (Exception ex)
             {
-                using OracleConnection connection = new OracleConnection(connectionString);
-                connection.Open();
-                using OracleCommand command = new OracleCommand(statement, connection);
-                using OracleDataReader reader = command.ExecuteReader();
-                results.Load(reader);
+                CloseResultsAfterFailure(ex);
+                throw;
             }
-            return (results, 0);
         }
 
         if (kind == SqlStatementKind.Dml)
@@ -78,5 +93,56 @@ internal sealed class WorksheetExecutor
         ddlConnection.Open();
         using OracleCommand ddlCommand = new OracleCommand(statement, ddlConnection);
         return (null, ddlCommand.ExecuteNonQuery());
+    }
+
+    public DataTable ReadNextResults()
+    {
+        WorksheetResultReader pages = resultPages
+            ?? throw new InvalidOperationException("There are no more result rows.");
+        DataTable? results = null;
+        try
+        {
+            results = pages.ReadPage();
+            if (!pages.HasMoreRows) CloseResults();
+            return results;
+        }
+        catch (Exception ex)
+        {
+            results?.Dispose();
+            CloseResultsAfterFailure(ex);
+            throw;
+        }
+    }
+
+    private void CloseResultsAfterFailure(Exception error)
+    {
+        try
+        {
+            CloseResults();
+        }
+        catch (Exception closeException)
+        {
+            throw new AggregateException("Reading and closing SQL results failed.", error, closeException);
+        }
+    }
+
+    public void CloseResults()
+    {
+        OracleDataReader? reader = resultReader;
+        OracleCommand? command = resultCommand;
+        OracleConnection? connection = resultConnection;
+        resultPages = null;
+        resultReader = null;
+        resultCommand = null;
+        resultConnection = null;
+        try
+        {
+            reader?.Dispose();
+        }
+        finally
+        {
+            try { command?.Dispose(); }
+            finally { connection?.Dispose(); }
+        }
     }
 }

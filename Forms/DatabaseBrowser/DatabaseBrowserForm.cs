@@ -71,20 +71,31 @@ namespace Oraclover
         {
             public override string ToString() => DisplayName;
         }
-        internal sealed record RowLocator(
-            List<string> WhereClauses,
-            List<OracleParameter> Parameters);
         private sealed record PendingBlobEdit(
             DataRow Row,
             string ColumnName,
             RowLocator Locator,
-            byte[] Bytes);
-        private sealed record TableListEntry(
+            byte[] Bytes,
+            byte[]? OriginalBytes);
+        internal sealed record TableListEntry(
             string TableName,
             long? EstimatedRowCount,
             long? AllocatedBytes,
             bool StatisticsLoaded);
-        private sealed record TableStatistics(long? EstimatedRowCount, long AllocatedBytes);
+        internal sealed record TableStatistics(long? EstimatedRowCount, long AllocatedBytes);
+        private enum TableListSort
+        {
+            NameAscending, NameDescending, RowsDescending, RowsAscending,
+            SizeDescending, SizeAscending
+        }
+        private sealed record TableSortOption(string Label, TableListSort Sort)
+        {
+            public override string ToString() => Label;
+        }
+        private sealed class BufferedTableGrid : DataGridView
+        {
+            public BufferedTableGrid() => DoubleBuffered = true;
+        }
         private sealed record LoadTiming(
             DateTimeOffset Timestamp,
             string Area,
@@ -103,6 +114,7 @@ namespace Oraclover
         private Font standardGridFont = null!;
         private Font? monospaceGridFont;
         private readonly List<TableListEntry> allTables = new List<TableListEntry>();
+        private readonly BindingSource tableRowsBinding = new BindingSource();
         private readonly List<PendingBlobEdit> pendingBlobEdits =
             new List<PendingBlobEdit>();
         private readonly List<SqlWorksheetForm> openWorksheets = new List<SqlWorksheetForm>();
@@ -110,6 +122,7 @@ namespace Oraclover
             new List<DatabaseObjectsForm>();
         private readonly HashSet<string> loadedMetadata = new HashSet<string>();
         private readonly HashSet<string> loadingMetadata = new HashSet<string>();
+        private readonly SemaphoreSlim metadataPrefetchLock = new SemaphoreSlim(1, 1);
         private readonly object loadTimingsLock = new object();
         private readonly List<LoadTiming> loadTimings = new List<LoadTiming>();
         private readonly System.Windows.Forms.Timer reconnectTimer =
@@ -120,6 +133,8 @@ namespace Oraclover
         private long? exactTableRowCount;
         private List<string> currentPrimaryKeyColumns = new List<string>();
         private List<string> currentUniqueKeyColumns = new List<string>();
+        private Dictionary<string, string> currentColumnTypes =
+            new Dictionary<string, string>(StringComparer.Ordinal);
         private HashSet<string> currentLargeObjectColumns =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private HashSet<string> currentBlobColumns =
@@ -131,10 +146,12 @@ namespace Oraclover
         private int tableListRequestVersion;
         private bool editingWithoutPrimaryKey;
         private bool isConnected;
+        private bool rebuildingTableList;
         private bool reconnectCheckInProgress;
         private bool userSelectedTextEncoding;
         private bool applyingDetectedTextEncoding;
         private bool hasMoreRows;
+        private TablePageCursor? tablePageCursor;
         private bool totalRowCountPending;
         private CancellationTokenSource? tableLoadCancellation;
         private Task? tableLoadCancellationCallbacks;
@@ -192,6 +209,17 @@ namespace Oraclover
             this.disconnectFromDatabase = disconnectFromDatabase;
             lstTables.DrawMode = DrawMode.OwnerDrawFixed;
             lstTables.DrawItem += LstTables_DrawItem;
+            cmbTableSort.Items.AddRange(new object[]
+            {
+                new TableSortOption("Name (A to Z)", TableListSort.NameAscending),
+                new TableSortOption("Name (Z to A)", TableListSort.NameDescending),
+                new TableSortOption("Rows (most first)", TableListSort.RowsDescending),
+                new TableSortOption("Rows (fewest first)", TableListSort.RowsAscending),
+                new TableSortOption("Size (largest first)", TableListSort.SizeDescending),
+                new TableSortOption("Size (smallest first)", TableListSort.SizeAscending)
+            });
+            cmbTableSort.SelectedIndex = 0;
+            cmbTableSort.SelectedIndexChanged += (_, _) => RebuildTableList();
             lblTableSummary.Text = $"Connected as {connectionIdentity}";
             InitializeCellContextMenu();
             InitializeDiagnosticsMenu();
@@ -228,6 +256,7 @@ namespace Oraclover
             btnExportCsv.Click += BtnExportCsv_Click;
             btnApplyWhere.Click += BtnApplyWhere_Click;
             btnLoadAllRows.Click += BtnLoadAllRows_Click;
+            btnLoadMoreRows.Click += BtnLoadMoreRows_Click;
             txtRowFilter.TextChanged += TxtRowFilter_TextChanged;
             gridRows.CellValueChanged += GridRows_CellValueChanged;
             gridRows.CellFormatting += GridRows_CellFormatting;
@@ -248,7 +277,9 @@ namespace Oraclover
             Disposed += (_, _) =>
             {
                 RequestTableLoadCancellation();
+                if (tableLoadCancellation == null) CloseTablePageCursor();
                 currentTableChanges?.Dispose();
+                tableRowsBinding.Dispose();
                 ThemeManager.ProfileChanged -= ApplyThemeProfile;
                 monospaceGridFont?.Dispose();
             };

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Data;
 using System.Diagnostics;
 using System.Threading.Tasks;
@@ -15,35 +16,60 @@ namespace Oraclover
             _ = LoadSelectedMetadataAsync();
         }
 
-        private async Task LoadSelectedMetadataAsync()
+        private Task LoadSelectedMetadataAsync()
         {
-            if (currentTableName == null || tabTableView.SelectedTab == null) return;
+            TabPage? tab = tabTableView.SelectedTab;
+            return tab == null ? Task.CompletedTask : LoadMetadataAsync(tab, prefetch: false);
+        }
+
+        private async Task PrefetchMetadataAsync(int requestVersion)
+        {
+            await metadataPrefetchLock.WaitAsync();
+            try
+            {
+                foreach (TabPage tab in new[] { tabColumns, tabConstraints, tabTriggers })
+                {
+                    if (IsDisposed || Disposing || requestVersion != metadataRequestVersion)
+                        return;
+                    await LoadMetadataAsync(tab, prefetch: true);
+                }
+            }
+            finally
+            {
+                metadataPrefetchLock.Release();
+            }
+        }
+
+        private async Task LoadMetadataAsync(TabPage tab, bool prefetch)
+        {
+            if (currentTableName == null) return;
             if (isDemoMode)
             {
                 if (currentTable != null)
                 {
-                    if (tabTableView.SelectedTab == tabColumns)
+                    if (tab == tabColumns)
                         gridColumns.DataSource = DemoData.CreateColumnMetadata(currentTable);
-                    else if (tabTableView.SelectedTab == tabConstraints)
+                    else if (tab == tabConstraints)
                         gridConstraints.DataSource = DemoData.CreateMetadata(currentTable, "Constraints");
-                    else if (tabTableView.SelectedTab == tabTriggers)
+                    else if (tab == tabTriggers)
                         gridTriggers.DataSource = DemoData.CreateMetadata(currentTable, "Triggers");
-                    else if (tabTableView.SelectedTab == tabIndexes)
+                    else if (tab == tabIndexes)
                         gridIndexes.DataSource = DemoData.CreateMetadata(currentTable, "Indexes");
-                    else if (tabTableView.SelectedTab == tabDetails)
+                    else if (tab == tabDetails)
                         gridTableDetails.DataSource = DemoData.CreateMetadata(currentTable, "Details");
                 }
                 return;
             }
 
             (DataGridView Grid, string Query)? metadata =
-                GetMetadataRequest(tabTableView.SelectedTab);
+                GetMetadataRequest(tab);
             if (metadata == null) return;
 
             string tableName = currentTableName;
-            string key = tabTableView.SelectedTab.Name;
-            string tabName = tabTableView.SelectedTab.Text;
+            string key = tab.Name;
+            string tabName = tab.Text;
             int requestVersion = metadataRequestVersion;
+            bool resolveConstraintReferences = tab == tabConstraints;
             if (loadedMetadata.Contains(key) || !loadingMetadata.Add(key)) return;
 
             try
@@ -60,7 +86,8 @@ namespace Oraclover
                         "Metadata",
                         $"Fetch {tabName}: {tableName}",
                         () => LoadMetadataTable(
-                            connection, tableName, metadata.Value.Query),
+                            connection, tableName, metadata.Value.Query,
+                            resolveConstraintReferences),
                         table => $"{table.Rows.Count:N0} rows, " +
                             $"{table.Columns.Count:N0} columns");
                 });
@@ -69,6 +96,7 @@ namespace Oraclover
                     requestVersion != metadataRequestVersion ||
                     !string.Equals(currentTableName, tableName, StringComparison.Ordinal))
                 {
+                    results.Dispose();
                     return;
                 }
 
@@ -93,13 +121,15 @@ namespace Oraclover
 
                 AppErrorLog.Write(
                     ex,
-                    $"Loading metadata for {tableName} tab " +
-                        $"{tabTableView.SelectedTab?.Text ?? "unknown"}");
-                MessageBox.Show(
-                    $"Unable to load {tabTableView.SelectedTab?.Text ?? "table"} metadata: {ex.Message}",
-                    "Table metadata",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error);
+                    $"Loading metadata for {tableName} tab {tabName}");
+                if (!prefetch || tabTableView.SelectedTab == tab)
+                {
+                    MessageBox.Show(
+                        $"Unable to load {tabName} metadata: {ex.Message}",
+                        "Table metadata",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
             }
             finally
             {
@@ -120,11 +150,13 @@ namespace Oraclover
                     "WHEN 'U' THEN 'UNIQUE' WHEN 'R' THEN 'FOREIGN KEY' " +
                     "WHEN 'C' THEN 'CHECK' ELSE c.CONSTRAINT_TYPE END AS CONSTRAINT_TYPE, " +
                     "c.STATUS, c.VALIDATED, cc.COLUMN_NAME, cc.POSITION, " +
-                    "r.OWNER AS REFERENCED_OWNER, r.TABLE_NAME AS REFERENCED_TABLE " +
+                    "r.OWNER AS REFERENCED_OWNER, r.TABLE_NAME AS REFERENCED_TABLE, " +
+                    "c.R_OWNER AS INTERNAL_REF_OWNER, " +
+                    "c.R_CONSTRAINT_NAME AS INTERNAL_REF_NAME " +
                     "FROM USER_CONSTRAINTS c " +
                     "LEFT JOIN USER_CONS_COLUMNS cc ON cc.CONSTRAINT_NAME = c.CONSTRAINT_NAME " +
                     "AND cc.TABLE_NAME = c.TABLE_NAME " +
-                    "LEFT JOIN ALL_CONSTRAINTS r ON r.OWNER = c.R_OWNER " +
+                    "LEFT JOIN USER_CONSTRAINTS r ON r.OWNER = c.R_OWNER " +
                     "AND r.CONSTRAINT_NAME = c.R_CONSTRAINT_NAME " +
                     "WHERE c.TABLE_NAME = :tableName " +
                     "ORDER BY c.CONSTRAINT_NAME, cc.POSITION");
@@ -190,15 +222,60 @@ namespace Oraclover
         private static DataTable LoadMetadataTable(
             OracleConnection connection,
             string tableName,
-            string query)
+            string query,
+            bool resolveConstraintReferences)
         {
             DataTable table = new DataTable();
-            using OracleCommand command = new OracleCommand(query, connection);
-            command.BindByName = true;
-            command.Parameters.Add("tableName", OracleDbType.Varchar2).Value = tableName;
-            using OracleDataAdapter adapter = new OracleDataAdapter(command);
-            adapter.Fill(table);
-            return table;
+            try
+            {
+                using OracleCommand command = new OracleCommand(query, connection);
+                command.BindByName = true;
+                command.Parameters.Add("tableName", OracleDbType.Varchar2).Value = tableName;
+                using OracleDataAdapter adapter = new OracleDataAdapter(command);
+                adapter.Fill(table);
+                if (resolveConstraintReferences)
+                    ResolveConstraintReferences(connection, table);
+                return table;
+            }
+            catch
+            {
+                table.Dispose();
+                throw;
+            }
+        }
+
+        private static void ResolveConstraintReferences(OracleConnection connection, DataTable table)
+        {
+            var references = new Dictionary<(string Owner, string Name), (object Owner, object Table)>();
+            foreach (DataRow row in table.Rows)
+            {
+                if (row["REFERENCED_OWNER"] != DBNull.Value ||
+                    row["INTERNAL_REF_OWNER"] is not string owner ||
+                    row["INTERNAL_REF_NAME"] is not string name)
+                {
+                    continue;
+                }
+
+                var key = (owner, name);
+                if (!references.TryGetValue(key, out var reference))
+                {
+                    using OracleCommand lookup = new OracleCommand(
+                        "SELECT OWNER, TABLE_NAME FROM ALL_CONSTRAINTS " +
+                        "WHERE OWNER = :owner AND CONSTRAINT_NAME = :name", connection);
+                    lookup.BindByName = true;
+                    lookup.Parameters.Add("owner", OracleDbType.Varchar2).Value = owner;
+                    lookup.Parameters.Add("name", OracleDbType.Varchar2).Value = name;
+                    using OracleDataReader reader = lookup.ExecuteReader();
+                    reference = reader.Read()
+                        ? (reader.GetValue(0), reader.GetValue(1))
+                        : (DBNull.Value, DBNull.Value);
+                    references.Add(key, reference);
+                }
+                row["REFERENCED_OWNER"] = reference.Owner;
+                row["REFERENCED_TABLE"] = reference.Table;
+            }
+            table.Columns.Remove("INTERNAL_REF_OWNER");
+            table.Columns.Remove("INTERNAL_REF_NAME");
         }
 
     }

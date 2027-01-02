@@ -59,7 +59,7 @@ namespace Oraclover
             long started = Stopwatch.GetTimestamp();
             try
             {
-                if (e.CellStyle != null &&
+                if (e.CellStyle != null && currentTableChanges?.HasChanges == true &&
                     IsStagedCell(e.RowIndex, e.ColumnIndex))
                 {
                     e.CellStyle.BackColor = stagedCellBackColor;
@@ -227,6 +227,8 @@ namespace Oraclover
                 btnApplyWhere.Enabled = false;
                 btnLoadAllRows.Visible = false;
                 btnLoadAllRows.Enabled = false;
+                btnLoadMoreRows.Visible = false;
+                btnLoadMoreRows.Enabled = false;
                 return;
             }
 
@@ -280,6 +282,9 @@ namespace Oraclover
             btnApplyWhere.Enabled = !isDemoMode;
             btnLoadAllRows.Visible = hasMoreRows;
             btnLoadAllRows.Enabled = hasMoreRows && tableLoadCancellation == null;
+            btnLoadMoreRows.Visible = hasMoreRows && tablePageCursor != null;
+            btnLoadMoreRows.Enabled = hasMoreRows && tablePageCursor != null &&
+                tableLoadCancellation == null;
         }
 
         private void RestoreTableSelection()

@@ -53,6 +53,7 @@ public class LocalDataStoreTests
         string path = Path.Combine(Path.GetTempPath(), $"oraclover-test-{Guid.NewGuid():N}.json");
         try
         {
+            LocalDataStore.SetHistoryEnabled(path, true);
             for (int i = 0; i < 201; i++)
             {
                 LocalDataStore.AddHistory(path, $"SELECT {i} FROM dual");
@@ -75,6 +76,60 @@ public class LocalDataStoreTests
             Assert.Single(data.Favorites);
             LocalDataStore.RemoveWorksheetEntry(path, "SELECT 100 FROM dual", favorite: true);
             Assert.Empty(LocalDataStore.LoadWorksheet(path).Favorites);
+        }
+        finally
+        {
+            File.Delete(path);
+            File.Delete(path + ".lock");
+        }
+    }
+
+    [Fact]
+    public void HistoryIsOptInAndDisablingItPreservesExistingEntries()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"oraclover-test-{Guid.NewGuid():N}.json");
+        try
+        {
+            Assert.False(LocalDataStore.LoadWorksheet(path).HistoryEnabled);
+            LocalDataStore.AddHistory(path, "SELECT 'private' FROM dual");
+            Assert.False(File.Exists(path));
+
+            LocalDataStore.SetHistoryEnabled(path, true);
+            LocalDataStore.AddHistory(path, "SELECT 1 FROM dual");
+            LocalDataStore.AddFavorite(path, "SELECT 2 FROM dual");
+            Assert.True(LocalDataStore.LoadWorksheet(path).HistoryEnabled);
+
+            LocalDataStore.SetHistoryEnabled(path, false);
+            LocalDataStore.AddHistory(path, "SELECT 'private' FROM dual");
+            WorksheetData data = LocalDataStore.LoadWorksheet(path);
+            Assert.False(data.HistoryEnabled);
+            Assert.Equal(new[] { "SELECT 1 FROM dual" }, data.History);
+            Assert.Equal(new[] { "SELECT 2 FROM dual" }, data.Favorites);
+        }
+        finally
+        {
+            File.Delete(path);
+            File.Delete(path + ".lock");
+        }
+    }
+
+    [Fact]
+    public void ExistingWorksheetHistoryDefaultsToDisabled()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"oraclover-test-{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(path, "{\"History\":[\"SELECT 1 FROM dual\"],\"Favorites\":[]}");
+            LocalDataStore.AddHistory(path, "SELECT 2 FROM dual");
+
+            WorksheetData data = LocalDataStore.LoadWorksheet(path);
+            Assert.False(data.HistoryEnabled);
+            Assert.Equal(new[] { "SELECT 1 FROM dual" }, data.History);
+
+            LocalDataStore.SetHistoryEnabled(path, true);
+            LocalDataStore.AddHistory(path, "SELECT 2 FROM dual");
+            Assert.Equal(new[] { "SELECT 2 FROM dual", "SELECT 1 FROM dual" },
+                LocalDataStore.LoadWorksheet(path).History);
         }
         finally
         {
@@ -109,11 +164,11 @@ public class LocalDataStoreTests
         try
         {
             File.WriteAllText(lockPath, "");
-            LocalDataStore.AddHistory(path, "SELECT 1 FROM dual");
+            LocalDataStore.AddFavorite(path, "SELECT 1 FROM dual");
             Assert.False(File.Exists(lockPath));
 
             File.WriteAllText(path, "invalid json");
-            Assert.Throws<JsonException>(() => LocalDataStore.AddHistory(path, "SELECT 2 FROM dual"));
+            Assert.Throws<JsonException>(() => LocalDataStore.AddFavorite(path, "SELECT 2 FROM dual"));
             Assert.False(File.Exists(lockPath));
             Assert.Equal("invalid json", File.ReadAllText(path));
         }
@@ -137,14 +192,14 @@ public class LocalDataStoreTests
                 lockPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
                 bufferSize: 1, options: deleteOnClose ? FileOptions.DeleteOnClose : FileOptions.None))
             {
-                Assert.Throws<IOException>(() => LocalDataStore.AddHistory(path, "SELECT 1 FROM dual"));
+                Assert.Throws<IOException>(() => LocalDataStore.AddFavorite(path, "SELECT 1 FROM dual"));
                 Assert.True(File.Exists(lockPath));
                 Assert.False(File.Exists(path));
             }
 
-            LocalDataStore.AddHistory(path, "SELECT 1 FROM dual");
+            LocalDataStore.AddFavorite(path, "SELECT 1 FROM dual");
             Assert.False(File.Exists(lockPath));
-            Assert.Equal(new[] { "SELECT 1 FROM dual" }, LocalDataStore.LoadWorksheet(path).History);
+            Assert.Equal(new[] { "SELECT 1 FROM dual" }, LocalDataStore.LoadWorksheet(path).Favorites);
         }
         finally
         {
