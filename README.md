@@ -4,6 +4,10 @@
   <img src="assets/oraclover-icon.png" alt="Oraclover logo" width="128">
 </p>
 
+[![CI](https://github.com/mevlin/oraclover/actions/workflows/ci.yml/badge.svg)](https://github.com/mevlin/oraclover/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/mevlin/oraclover)](https://github.com/mevlin/oraclover/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/mevlin/oraclover)](LICENSE)
+
 Oraclover is a Windows desktop client for browsing Oracle databases, running SQL,
 editing table data, and exporting results to CSV.
 
