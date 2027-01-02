@@ -4,9 +4,6 @@ obj/
 TestResults/
 *.trx
 
-# Local release packages
-.releases/
-
 # User-specific settings & IDE files
 .vs/
 .vscode/
