@@ -22,6 +22,8 @@ Built with C# and Windows Forms on .NET 10, using Oracle Managed Data Access
 
 **Community:** [Contributing](.github/CONTRIBUTING.md) · [Support](.github/SUPPORT.md) · [Security](.github/SECURITY.md) · [Code of Conduct](.github/CODE_OF_CONDUCT.md) · [License](LICENSE)
 
+**Development:** CI runs on pushes to all branches and on pull requests.
+
 ## Contact
 
 For questions about Oraclover, message **mevlin** on Discord. For security
